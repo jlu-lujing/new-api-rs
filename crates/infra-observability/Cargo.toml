@@ -1,0 +1,11 @@
+[package]
+name = "infra-observability"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kernel = { path = "../kernel" }
+tokio.workspace = true
+tracing.workspace = true

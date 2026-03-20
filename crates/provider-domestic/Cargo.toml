@@ -1,0 +1,15 @@
+[package]
+name = "provider-domestic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+kernel = { path = "../kernel" }
+provider-core = { path = "../provider-core" }
+serde_json = "1"
+
+[dev-dependencies]
+tokio.workspace = true

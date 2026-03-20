@@ -1,0 +1,29 @@
+[package]
+name = "http-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+domain-billing = { path = "../domain-billing" }
+domain-channel = { path = "../domain-channel" }
+domain-user = { path = "../domain-user" }
+domain-relay = { path = "../domain-relay" }
+infra-cache = { path = "../infra-cache" }
+infra-observability = { path = "../infra-observability" }
+kernel = { path = "../kernel" }
+provider-core = { path = "../provider-core" }
+serde.workspace = true
+serde_json = "1"
+tokio.workspace = true
+
+[dev-dependencies]
+provider-anthropic = { path = "../provider-anthropic" }
+provider-gemini = { path = "../provider-gemini" }
+provider-openai-compatible = { path = "../provider-openai-compatible" }
+serde_json = "1"
+tokio.workspace = true
+tower = "0.5"

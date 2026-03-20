@@ -1,0 +1,44 @@
+[workspace]
+members = [
+  "apps/server",
+  "crates/kernel",
+  "crates/infra-config",
+  "crates/infra-db",
+  "crates/infra-cache",
+  "crates/infra-queue",
+  "crates/infra-observability",
+  "crates/http-admin",
+  "crates/http-relay",
+  "crates/domain-user",
+  "crates/domain-channel",
+  "crates/domain-relay",
+  "crates/domain-billing",
+  "crates/domain-subscription",
+  "crates/domain-task",
+  "crates/domain-model",
+  "crates/relay-support",
+  "crates/integration-codex",
+  "crates/provider-core",
+  "crates/provider-openai-compatible",
+  "crates/provider-anthropic",
+  "crates/provider-gemini",
+  "crates/provider-platform",
+  "crates/provider-domestic",
+  "crates/provider-task",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.7"
+serde = { version = "1", features = ["derive"] }
+thiserror = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tracing = "0.1"
