@@ -227,8 +227,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "domain-channel",
+ "domain-model",
  "domain-subscription",
  "domain-user",
+ "infra-db",
  "kernel",
  "serde",
  "serde_json",
@@ -350,6 +353,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "kernel",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -445,6 +450,7 @@ dependencies = [
  "http-relay",
  "infra-cache",
  "infra-config",
+ "infra-db",
  "infra-observability",
  "integration-codex",
  "kernel",
@@ -455,7 +461,9 @@ dependencies = [
  "provider-openai-compatible",
  "provider-platform",
  "provider-task",
+ "serde_json",
  "tokio",
+ "tower",
 ]
 
 [[package]]

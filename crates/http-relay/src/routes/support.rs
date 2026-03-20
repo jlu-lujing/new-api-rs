@@ -17,13 +17,11 @@ use kernel::{
     ActorContext, AuthMode, BillingContext, CleanupContext, RequestContext, RequestId, RequestMeta,
     RouteTag, SelectedChannelContext, StreamMode, TokenContext,
 };
-use provider_core::{
-    OperationKind, ProviderKind, ProviderResponse, ResolvedChannel,
-};
+use provider_core::{OperationKind, ProviderKind, ProviderResponse, ResolvedChannel};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
-pub(crate) struct StubResolvedRequest {
+pub(crate) struct ResolvedRelayRequest {
     pub execution_ctx: RelayExecutionContext,
     pub request_id: RequestId,
     pub selection: SelectionDecision,
@@ -33,7 +31,14 @@ pub(crate) struct StubResolvedRequest {
     pub selection_error_status: Option<u16>,
 }
 
-pub(crate) async fn build_stub_resolved_request(
+fn fallback_request_id(route_path: &str) -> RequestId {
+    RequestId(format!(
+        "relay-{}",
+        route_path.trim_matches('/').replace('/', "-")
+    ))
+}
+
+pub(crate) async fn build_resolved_request(
     state: &RelayRouteState,
     operation: OperationKind,
     model: &str,
@@ -42,10 +47,11 @@ pub(crate) async fn build_stub_resolved_request(
     headers: &HeaderMap,
     uri: &Uri,
     session_actor: Option<SessionActor>,
-) -> StubResolvedRequest {
-    let request_id = state.request_id_generator.next().unwrap_or_else(|_| {
-        RequestId(format!("stub-{}", route_path.trim_matches('/').replace('/', "-")))
-    });
+) -> ResolvedRelayRequest {
+    let request_id = state
+        .request_id_generator
+        .next()
+        .unwrap_or_else(|_| fallback_request_id(route_path));
     let auth_context = resolve_auth_context(headers, uri, session_actor);
     let (token_identity, token_policy, auth_lookup_error) =
         authorized_token(state.auth_store.as_ref(), &auth_context).await;
@@ -63,11 +69,16 @@ pub(crate) async fn build_stub_resolved_request(
                 .map(|_| 403),
         )
     };
-    let selection_policy = selection_policy_for(model, token_identity.as_ref(), token_policy.as_ref());
+    let selection_policy =
+        selection_policy_for(model, token_identity.as_ref(), token_policy.as_ref());
     let (selection_candidates, selection_error, selection_error_status) =
         match load_selection_candidates(state, model, &selection_policy).await {
             Ok(candidates) => (candidates, None, None),
-            Err(err) => (Vec::new(), Some(format!("channel selection lookup failed: {err}")), Some(500)),
+            Err(err) => (
+                Vec::new(),
+                Some(format!("channel selection lookup failed: {err}")),
+                Some(500),
+            ),
         };
     let selection = state.channel_selection_service.select_channel(
         &selection_policy,
@@ -155,7 +166,7 @@ pub(crate) async fn build_stub_resolved_request(
         stream_mode,
     };
 
-    StubResolvedRequest {
+    ResolvedRelayRequest {
         execution_ctx,
         request_id,
         selection,
@@ -209,10 +220,7 @@ pub(crate) async fn load_selection_candidates(
     model: &str,
     policy: &SelectionPolicy,
 ) -> kernel::AppResult<Vec<ChannelSnapshot>> {
-    let target_model = policy
-        .target_model
-        .as_deref()
-        .unwrap_or(model);
+    let target_model = policy.target_model.as_deref().unwrap_or(model);
     let mut snapshots = state.channel_repo.list_by_model(target_model).await?;
     let using_group = policy
         .using_group
@@ -221,7 +229,10 @@ pub(crate) async fn load_selection_candidates(
         .unwrap_or_else(|| "default".to_string());
 
     if let Some(channel_id) = policy.specific_channel_id {
-        if !snapshots.iter().any(|snapshot| snapshot.channel_id == channel_id) {
+        if !snapshots
+            .iter()
+            .any(|snapshot| snapshot.channel_id == channel_id)
+        {
             snapshots.insert(
                 0,
                 ChannelSnapshot {
@@ -295,7 +306,11 @@ fn finalize_amount_for_response(response: &ProviderResponse) -> i64 {
     }
 }
 
-fn stream_body(response: &provider_core::StreamResponse, route_path: &str, request_id: &RequestId) -> String {
+fn stream_body(
+    response: &provider_core::StreamResponse,
+    route_path: &str,
+    request_id: &RequestId,
+) -> String {
     response.body.clone().unwrap_or_else(|| {
         if response.completed {
             format!(
@@ -313,7 +328,11 @@ fn stream_body(response: &provider_core::StreamResponse, route_path: &str, reque
 
 async fn finalize_stream_response(
     state: &RelayRouteState,
-    billing_service: &SimpleBillingService<RelayBillingRepoAdapter, RelayBillingRepoAdapter, RelayBillingRepoAdapter>,
+    billing_service: &SimpleBillingService<
+        RelayBillingRepoAdapter,
+        RelayBillingRepoAdapter,
+        RelayBillingRepoAdapter,
+    >,
     billing_session: &mut domain_billing::BillingSession,
     request_meta: &RequestMeta,
     request_id: &RequestId,
@@ -323,7 +342,8 @@ async fn finalize_stream_response(
 ) -> Response<Body> {
     let body = stream_body(response, route_path, request_id);
     if response.completed {
-        let settle_amount = finalize_amount_for_response(&ProviderResponse::Stream(response.clone()));
+        let settle_amount =
+            finalize_amount_for_response(&ProviderResponse::Stream(response.clone()));
         let _ = billing_service.settle(billing_session, settle_amount).await;
         record_request_event(
             state,
@@ -338,8 +358,14 @@ async fn finalize_stream_response(
             )),
         )
         .await;
-    } else if response.usage.as_ref().and_then(|usage| usage.total_tokens).is_some() {
-        let settle_amount = finalize_amount_for_response(&ProviderResponse::Stream(response.clone()));
+    } else if response
+        .usage
+        .as_ref()
+        .and_then(|usage| usage.total_tokens)
+        .is_some()
+    {
+        let settle_amount =
+            finalize_amount_for_response(&ProviderResponse::Stream(response.clone()));
         let _ = billing_service.settle(billing_session, settle_amount).await;
         record_request_event(
             state,
@@ -381,7 +407,36 @@ async fn finalize_stream_response(
         .into_response()
 }
 
-pub(crate) async fn execute_stub_json_operation<T: Serialize>(
+pub(crate) fn invalid_request_response(
+    state: &RelayRouteState,
+    route_path: &str,
+    message: &str,
+) -> Response<Body> {
+    let request_id = state
+        .request_id_generator
+        .next()
+        .unwrap_or_else(|_| fallback_request_id(route_path));
+    error_response(400, &request_id, message)
+}
+
+pub(crate) fn model_from_json_body<'a>(
+    body: &'a Value,
+    field_name: &str,
+) -> Result<&'a str, String> {
+    body.get(field_name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing `{field_name}`"))
+}
+
+pub(crate) fn stream_mode_from_json_body(body: &Value) -> StreamMode {
+    if body.get("stream").and_then(Value::as_bool).unwrap_or(false) {
+        StreamMode::Sse
+    } else {
+        StreamMode::None
+    }
+}
+
+pub(crate) async fn execute_json_operation<T: Serialize>(
     state: &RelayRouteState,
     operation: OperationKind,
     model: &str,
@@ -391,7 +446,7 @@ pub(crate) async fn execute_stub_json_operation<T: Serialize>(
     uri: &Uri,
     payload: &T,
 ) -> Response<Body> {
-    execute_stub_json_operation_for_provider(
+    execute_json_operation_for_provider(
         state,
         ProviderKind::OpenAiCompatible,
         operation,
@@ -405,7 +460,7 @@ pub(crate) async fn execute_stub_json_operation<T: Serialize>(
     .await
 }
 
-pub(crate) async fn execute_stub_json_operation_for_provider<T: Serialize>(
+pub(crate) async fn execute_json_operation_for_provider<T: Serialize>(
     state: &RelayRouteState,
     provider_kind: ProviderKind,
     operation: OperationKind,
@@ -416,7 +471,7 @@ pub(crate) async fn execute_stub_json_operation_for_provider<T: Serialize>(
     uri: &Uri,
     payload: &T,
 ) -> Response<Body> {
-    let prepared = build_stub_resolved_request(
+    let prepared = build_resolved_request(
         state,
         operation,
         model,
@@ -468,7 +523,11 @@ pub(crate) async fn execute_stub_json_operation_for_provider<T: Serialize>(
     let candidates = prepared.selection.ordered_candidates.clone();
     let mut filtered_candidates = Vec::new();
     for candidate in candidates {
-        if !state.channel_health_store.is_unhealthy(candidate.channel_id).await {
+        if !state
+            .channel_health_store
+            .is_unhealthy(candidate.channel_id)
+            .await
+        {
             filtered_candidates.push(candidate);
         }
     }
@@ -489,98 +548,120 @@ pub(crate) async fn execute_stub_json_operation_for_provider<T: Serialize>(
             Ok(request) => request,
             Err(err) => {
                 let _ = billing_service.refund(&mut billing_session).await;
-                return error_response(err.http_status.unwrap_or(400), &prepared.request_id, &err.message);
+                return error_response(
+                    err.http_status.unwrap_or(400),
+                    &prepared.request_id,
+                    &err.message,
+                );
             }
         };
 
         match state
             .relay_service
-            .execute_with_registry(&prepared.execution_ctx, &state.provider_registry, provider_request)
+            .execute_with_registry(
+                &prepared.execution_ctx,
+                &state.provider_registry,
+                provider_request,
+            )
             .await
         {
-        Ok(ProviderResponse::Json(resp)) => {
-            let settle_amount = finalize_amount_for_response(&ProviderResponse::Json(resp.clone()));
-            let _ = billing_service.settle(&mut billing_session, settle_amount).await;
-            record_request_event(
-                state,
-                &prepared.execution_ctx.request.meta,
-                resp.status,
-                Some(format!(
-                    "{} json settled={} attempt={}",
+            Ok(ProviderResponse::Json(resp)) => {
+                let settle_amount =
+                    finalize_amount_for_response(&ProviderResponse::Json(resp.clone()));
+                let _ = billing_service
+                    .settle(&mut billing_session, settle_amount)
+                    .await;
+                record_request_event(
+                    state,
+                    &prepared.execution_ctx.request.meta,
+                    resp.status,
+                    Some(format!(
+                        "{} json settled={} attempt={}",
+                        route_path,
+                        settle_amount,
+                        index + 1
+                    )),
+                )
+                .await;
+                return json_response(resp.status, &prepared.request_id, resp.payload);
+            }
+            Ok(ProviderResponse::Stream(resp)) => {
+                return finalize_stream_response(
+                    state,
+                    &billing_service,
+                    &mut billing_session,
+                    &prepared.execution_ctx.request.meta,
+                    &prepared.request_id,
                     route_path,
-                    settle_amount,
-                    index + 1
-                )),
-            )
-            .await;
-            return json_response(resp.status, &prepared.request_id, resp.payload);
-        }
-        Ok(ProviderResponse::Stream(resp)) => {
-            return finalize_stream_response(
-                state,
-                &billing_service,
-                &mut billing_session,
-                &prepared.execution_ctx.request.meta,
-                &prepared.request_id,
-                route_path,
-                index + 1,
-                &resp,
-            )
-            .await;
-        }
-        Ok(ProviderResponse::Binary(resp)) => {
-            let settle_amount = finalize_amount_for_response(&ProviderResponse::Binary(resp.clone()));
-            let _ = billing_service.settle(&mut billing_session, settle_amount).await;
-            record_request_event(
-                state,
-                &prepared.execution_ctx.request.meta,
-                200,
-                Some(format!("{} binary settled={} attempt={}", route_path, settle_amount, index + 1)),
-            )
-            .await;
-            let mut response = Response::new(Body::from(resp.bytes));
-            *response.status_mut() = StatusCode::OK;
-            response.headers_mut().insert(
-                axum::http::header::CONTENT_TYPE,
-                HeaderValue::from_str(&resp.content_type)
-                    .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
-            );
-            response.headers_mut().insert(
-                "x-request-id",
-                HeaderValue::from_str(&prepared.request_id.0)
-                    .unwrap_or_else(|_| HeaderValue::from_static("invalid-request-id")),
-            );
-            return response;
-        }
-        Ok(ProviderResponse::Realtime(resp)) => {
-            let settle_amount = finalize_amount_for_response(&ProviderResponse::Realtime(resp.clone()));
-            let _ = billing_service.settle(&mut billing_session, settle_amount).await;
-            record_request_event(
-                state,
-                &prepared.execution_ctx.request.meta,
-                200,
-                Some(format!(
-                    "{} realtime session-created settled={} attempt={} session_id={}",
-                    route_path,
-                    settle_amount,
                     index + 1,
-                    resp.session_id.as_deref().unwrap_or("none")
-                )),
-            )
-            .await;
-            return json_response(
-                200,
-                &prepared.request_id,
-                json!({
-                    "object": "realtime",
-                    "protocol": resp.protocol,
-                    "target": resp.target,
-                    "session_id": resp.session_id
-                })
-                .to_string(),
-            );
-        }
-        Err(err) => {
+                    &resp,
+                )
+                .await;
+            }
+            Ok(ProviderResponse::Binary(resp)) => {
+                let settle_amount =
+                    finalize_amount_for_response(&ProviderResponse::Binary(resp.clone()));
+                let _ = billing_service
+                    .settle(&mut billing_session, settle_amount)
+                    .await;
+                record_request_event(
+                    state,
+                    &prepared.execution_ctx.request.meta,
+                    200,
+                    Some(format!(
+                        "{} binary settled={} attempt={}",
+                        route_path,
+                        settle_amount,
+                        index + 1
+                    )),
+                )
+                .await;
+                let mut response = Response::new(Body::from(resp.bytes));
+                *response.status_mut() = StatusCode::OK;
+                response.headers_mut().insert(
+                    axum::http::header::CONTENT_TYPE,
+                    HeaderValue::from_str(&resp.content_type)
+                        .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+                );
+                response.headers_mut().insert(
+                    "x-request-id",
+                    HeaderValue::from_str(&prepared.request_id.0)
+                        .unwrap_or_else(|_| HeaderValue::from_static("invalid-request-id")),
+                );
+                return response;
+            }
+            Ok(ProviderResponse::Realtime(resp)) => {
+                let settle_amount =
+                    finalize_amount_for_response(&ProviderResponse::Realtime(resp.clone()));
+                let _ = billing_service
+                    .settle(&mut billing_session, settle_amount)
+                    .await;
+                record_request_event(
+                    state,
+                    &prepared.execution_ctx.request.meta,
+                    200,
+                    Some(format!(
+                        "{} realtime session-created settled={} attempt={} session_id={}",
+                        route_path,
+                        settle_amount,
+                        index + 1,
+                        resp.session_id.as_deref().unwrap_or("none")
+                    )),
+                )
+                .await;
+                return json_response(
+                    200,
+                    &prepared.request_id,
+                    json!({
+                        "object": "realtime",
+                        "protocol": resp.protocol,
+                        "target": resp.target,
+                        "session_id": resp.session_id
+                    })
+                    .to_string(),
+                );
+            }
+            Err(err) => {
                 if err.should_mark_channel_unhealthy {
                     state
                         .channel_health_store
@@ -631,7 +712,10 @@ pub(crate) async fn execute_stub_json_operation_for_provider<T: Serialize>(
         state,
         &prepared.execution_ctx.request.meta,
         status,
-        Some(format!("{} failed after retry: {}", route_path, err.message)),
+        Some(format!(
+            "{} failed after retry: {}",
+            route_path, err.message
+        )),
     )
     .await;
     error_response(status, &prepared.request_id, &err.message)
@@ -650,7 +734,13 @@ async fn authorized_token(
     };
     let policy = match auth_store.find_token_policy_by_value(&token.value).await {
         Ok(policy) => policy,
-        Err(err) => return (identity, None, Some(format!("token policy lookup failed: {err}"))),
+        Err(err) => {
+            return (
+                identity,
+                None,
+                Some(format!("token policy lookup failed: {err}")),
+            );
+        }
     };
     (identity, policy, None)
 }
@@ -664,7 +754,11 @@ pub(crate) fn infer_provider_kind(headers: &HeaderMap, uri: &Uri) -> ProviderKin
     }
 }
 
-pub(crate) fn json_response(status: u16, request_id: &RequestId, payload: String) -> Response<Body> {
+pub(crate) fn json_response(
+    status: u16,
+    request_id: &RequestId,
+    payload: String,
+) -> Response<Body> {
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
     let mut response = (status, payload).into_response();
     response.headers_mut().insert(
@@ -716,8 +810,8 @@ async fn record_request_event(
 
 #[cfg(test)]
 pub(crate) fn test_state() -> RelayRouteState {
-    use provider_core::ProviderRegistry;
     use provider_anthropic::AnthropicProvider;
+    use provider_core::ProviderRegistry;
     use provider_gemini::GeminiProvider;
     use provider_openai_compatible::OpenAiCompatibleProvider;
     use std::sync::Arc;
@@ -748,7 +842,9 @@ pub(crate) fn test_state() -> RelayRouteState {
             infra_cache::StringCache::default(),
         )),
         channel_selection_service: Arc::new(domain_channel::ChannelSelectionService),
-        observability: Arc::new(infra_observability::ObservabilityComponents::named("relay-test")),
+        observability: Arc::new(infra_observability::ObservabilityComponents::named(
+            "relay-test",
+        )),
         request_id_generator: Arc::new(infra_observability::RequestIdGenerator::new("relay-test")),
         relay_service: Arc::new(domain_relay::RelayService),
         provider_registry: Arc::new(provider_registry),
@@ -759,7 +855,10 @@ pub(crate) fn test_state() -> RelayRouteState {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use axum::http::{HeaderValue, Uri};
+    use axum::{
+        body,
+        http::{HeaderValue, Uri},
+    };
     use domain_user::TokenKind;
     use kernel::AuthMode;
     use std::collections::HashMap;
@@ -820,6 +919,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn model_from_json_body_requires_string_field() {
+        assert_eq!(
+            model_from_json_body(&json!({"model": "gpt-4.1"}), "model").unwrap(),
+            "gpt-4.1"
+        );
+        assert_eq!(
+            model_from_json_body(&json!({"name": "gpt-4.1"}), "model").unwrap_err(),
+            "missing `model`"
+        );
+    }
+
+    #[test]
+    fn stream_mode_from_json_body_defaults_to_none() {
+        assert_eq!(
+            stream_mode_from_json_body(&json!({"stream": true})),
+            StreamMode::Sse
+        );
+        assert_eq!(
+            stream_mode_from_json_body(&json!({"stream": false})),
+            StreamMode::None
+        );
+        assert_eq!(stream_mode_from_json_body(&json!({})), StreamMode::None);
+    }
+
     #[tokio::test]
     async fn authorized_token_resolves_identity_and_policy() {
         let state = test_state();
@@ -838,7 +962,10 @@ mod tests {
 
     #[async_trait]
     impl domain_user::TokenRepository for FailingTokenRepo {
-        async fn find_token_policy(&self, _token_id: kernel::TokenId) -> kernel::AppResult<Option<TokenPolicy>> {
+        async fn find_token_policy(
+            &self,
+            _token_id: kernel::TokenId,
+        ) -> kernel::AppResult<Option<TokenPolicy>> {
             Ok(None)
         }
 
@@ -894,13 +1021,17 @@ mod tests {
 
         assert_eq!(channels.first().map(|c| c.channel_id), Some(99));
         assert!(channels.iter().any(|c| c.groups.iter().any(|g| g == "vip")));
-        assert!(channels.iter().any(|c| c.groups.iter().any(|g| g == "fallback")));
+        assert!(
+            channels
+                .iter()
+                .any(|c| c.groups.iter().any(|g| g == "fallback"))
+        );
     }
 
     #[tokio::test]
     async fn request_event_is_recorded_on_success() {
         let state = test_state();
-        let response = execute_stub_json_operation_for_provider(
+        let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
             OperationKind::ChatCompletions,
@@ -953,7 +1084,7 @@ mod tests {
             HeaderValue::from_static("Bearer sk-retry"),
         );
 
-        let response = execute_stub_json_operation_for_provider(
+        let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
             OperationKind::ChatCompletions,
@@ -968,8 +1099,18 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         let events = state.observability.snapshot_request_events().await;
-        assert!(events.iter().any(|event| event.message.as_deref().unwrap_or("").contains("retry attempt=1 failed")));
-        assert!(events.iter().any(|event| event.message.as_deref().unwrap_or("").contains("attempt=2")));
+        assert!(events.iter().any(|event| {
+            event
+                .message
+                .as_deref()
+                .unwrap_or("")
+                .contains("retry attempt=1 failed")
+        }));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.message.as_deref().unwrap_or("").contains("attempt=2"))
+        );
         let unhealthy = state.channel_health_store.snapshot().await;
         assert!(unhealthy.contains_key(&1));
     }
@@ -1009,7 +1150,7 @@ mod tests {
     #[tokio::test]
     async fn stream_response_emits_event_stream_and_consume_event() {
         let state = test_state();
-        let response = execute_stub_json_operation_for_provider(
+        let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
             OperationKind::ChatCompletions,
@@ -1027,21 +1168,121 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
+            response
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .unwrap(),
             "text/event-stream"
         );
 
         let events = state.observability.snapshot_request_events().await;
-        assert!(events.iter().any(|event| event.message.as_deref().unwrap_or("").contains("stream completed settled=")));
+        assert!(events.iter().any(|event| {
+            event
+                .message
+                .as_deref()
+                .unwrap_or("")
+                .contains("stream completed settled=")
+        }));
 
         let billing = state.billing_store.snapshot_billing_events().await;
         assert!(billing.iter().any(|entry| entry.starts_with("consume:")));
     }
 
     #[tokio::test]
+    async fn execute_json_operation_for_provider_passes_chat_messages_body() {
+        let state = test_state();
+        let response = execute_json_operation_for_provider(
+            &state,
+            ProviderKind::OpenAiCompatible,
+            OperationKind::ChatCompletions,
+            "gpt-4.1",
+            StreamMode::None,
+            "/v1/chat/completions",
+            &HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer sk-test"),
+            )]),
+            &Uri::from_static("/v1/chat/completions"),
+            &serde_json::json!({
+                "model": "gpt-4.1",
+                "messages": [{"role": "user", "content": "support chat text"}]
+            }),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(payload.to_string().contains("support chat text"));
+    }
+
+    #[tokio::test]
+    async fn execute_json_operation_for_provider_passes_responses_input_body() {
+        let state = test_state();
+        let response = execute_json_operation_for_provider(
+            &state,
+            ProviderKind::OpenAiCompatible,
+            OperationKind::Responses,
+            "gpt-4.1",
+            StreamMode::None,
+            "/v1/responses",
+            &HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer sk-test"),
+            )]),
+            &Uri::from_static("/v1/responses"),
+            &serde_json::json!({
+                "model": "gpt-4.1",
+                "input": [{"role": "user", "content": "support response text"}]
+            }),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(payload.to_string().contains("support response text"));
+    }
+
+    #[tokio::test]
+    async fn execute_json_operation_for_provider_passes_embeddings_input_body() {
+        let state = test_state();
+        let response = execute_json_operation_for_provider(
+            &state,
+            ProviderKind::OpenAiCompatible,
+            OperationKind::Embeddings,
+            "text-embedding-3-large",
+            StreamMode::None,
+            "/v1/embeddings",
+            &HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer sk-test"),
+            )]),
+            &Uri::from_static("/v1/embeddings"),
+            &serde_json::json!({
+                "model": "text-embedding-3-large",
+                "input": "embed me"
+            }),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let first = payload["data"][0]["embedding"][0].as_f64().unwrap();
+        assert!(first > 0.79 && first < 0.81);
+    }
+
+    #[tokio::test]
     async fn interrupted_stream_with_usage_settles_and_records_interruption() {
         let state = test_state();
-        let response = execute_stub_json_operation_for_provider(
+        let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
             OperationKind::ChatCompletions,
@@ -1059,7 +1300,13 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         let events = state.observability.snapshot_request_events().await;
-        assert!(events.iter().any(|event| event.message.as_deref().unwrap_or("").contains("stream interrupted settled=")));
+        assert!(events.iter().any(|event| {
+            event
+                .message
+                .as_deref()
+                .unwrap_or("")
+                .contains("stream interrupted settled=")
+        }));
         let billing = state.billing_store.snapshot_billing_events().await;
         assert!(billing.iter().any(|entry| entry.starts_with("consume:")));
         assert!(!billing.iter().any(|entry| entry.starts_with("refund:")));
@@ -1068,7 +1315,7 @@ mod tests {
     #[tokio::test]
     async fn interrupted_stream_without_usage_refunds_and_records_interruption() {
         let state = test_state();
-        let response = execute_stub_json_operation_for_provider(
+        let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
             OperationKind::ChatCompletions,
@@ -1086,7 +1333,13 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         let events = state.observability.snapshot_request_events().await;
-        assert!(events.iter().any(|event| event.message.as_deref().unwrap_or("").contains("stream interrupted refunded")));
+        assert!(events.iter().any(|event| {
+            event
+                .message
+                .as_deref()
+                .unwrap_or("")
+                .contains("stream interrupted refunded")
+        }));
         let billing = state.billing_store.snapshot_billing_events().await;
         assert!(billing.iter().any(|entry| entry.starts_with("refund:")));
     }
@@ -1094,7 +1347,7 @@ mod tests {
     #[tokio::test]
     async fn realtime_response_settles_zero_and_records_event() {
         let state = test_state();
-        let response = execute_stub_json_operation_for_provider(
+        let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
             OperationKind::Realtime,
@@ -1114,7 +1367,13 @@ mod tests {
         let billing = state.billing_store.snapshot_billing_events().await;
         assert!(billing.iter().any(|entry| entry.ends_with(":0")));
         let events = state.observability.snapshot_request_events().await;
-        assert!(events.iter().any(|event| event.message.as_deref().unwrap_or("").contains("realtime session-created")));
+        assert!(events.iter().any(|event| {
+            event
+                .message
+                .as_deref()
+                .unwrap_or("")
+                .contains("realtime session-created")
+        }));
     }
 
     #[tokio::test]
@@ -1145,7 +1404,7 @@ mod tests {
             ..test_state()
         };
 
-        let response = execute_stub_json_operation_for_provider(
+        let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
             OperationKind::ChatCompletions,
@@ -1173,7 +1432,7 @@ mod tests {
             ..test_state()
         };
 
-        let response = execute_stub_json_operation_for_provider(
+        let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
             OperationKind::ChatCompletions,
@@ -1190,5 +1449,36 @@ mod tests {
         .await;
 
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn execute_json_operation_for_provider_preserves_chat_messages() {
+        let state = test_state();
+        let response = execute_json_operation_for_provider(
+            &state,
+            ProviderKind::OpenAiCompatible,
+            OperationKind::ChatCompletions,
+            "gpt-4.1",
+            StreamMode::None,
+            "/v1/chat/completions",
+            &HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer sk-test"),
+            )]),
+            &Uri::from_static("/v1/chat/completions"),
+            &json!({
+                "model": "gpt-4.1",
+                "messages": [{"role": "user", "content": "preserve me"}],
+                "temperature": 0.3
+            }),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let payload = String::from_utf8(body.to_vec()).unwrap();
+        assert!(payload.contains("preserve me"));
     }
 }

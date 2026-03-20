@@ -15,6 +15,7 @@ http-admin = { path = "../../crates/http-admin" }
 http-relay = { path = "../../crates/http-relay" }
 infra-cache = { path = "../../crates/infra-cache" }
 infra-config = { path = "../../crates/infra-config" }
+infra-db = { path = "../../crates/infra-db" }
 infra-observability = { path = "../../crates/infra-observability" }
 kernel = { path = "../../crates/kernel" }
 integration-codex = { path = "../../crates/integration-codex" }
@@ -25,3 +26,7 @@ provider-gemini = { path = "../../crates/provider-gemini" }
 provider-openai-compatible = { path = "../../crates/provider-openai-compatible" }
 provider-platform = { path = "../../crates/provider-platform" }
 provider-task = { path = "../../crates/provider-task" }
+
+[dev-dependencies]
+serde_json = "1"
+tower = "0.5"

@@ -1,5 +1,5 @@
-use crate::repository::{AbilityRepository, ChannelRepository};
 use crate::policy::{RetryState, SelectionPolicy};
+use crate::repository::{AbilityRepository, ChannelRepository};
 use crate::types::{
     CandidateChannel, ChannelAffinityDecision, ChannelSnapshot, SelectedChannel, SelectionDecision,
 };
@@ -18,7 +18,11 @@ pub struct ChannelHealthService;
 pub struct ChannelAffinityService;
 
 impl ChannelService {
-    pub async fn load_channel<C>(&self, repo: &C, channel_id: ChannelId) -> AppResult<ChannelSnapshot>
+    pub async fn load_channel<C>(
+        &self,
+        repo: &C,
+        channel_id: ChannelId,
+    ) -> AppResult<ChannelSnapshot>
     where
         C: ChannelRepository,
     {
@@ -224,7 +228,10 @@ impl ChannelAffinityService {
         {
             return ChannelAffinityDecision {
                 matched_rule: Some("actor+model".into()),
-                cache_key: Some(format!("{actor_key}:{model}:{}", channel.snapshot.channel_id)),
+                cache_key: Some(format!(
+                    "{actor_key}:{model}:{}",
+                    channel.snapshot.channel_id
+                )),
                 ttl_seconds: Some(ttl_seconds),
                 skip_retry_on_failure: false,
             };
@@ -258,7 +265,11 @@ where
         }
     }
 
-    pub async fn resolve(&self, policy: &SelectionPolicy, retry_state: &RetryState) -> AppResult<SelectionDecision> {
+    pub async fn resolve(
+        &self,
+        policy: &SelectionPolicy,
+        retry_state: &RetryState,
+    ) -> AppResult<SelectionDecision> {
         let candidates = self
             .channel_service
             .list_candidate_channels(&self.channel_repo, policy)
@@ -454,7 +465,13 @@ mod tests {
     #[async_trait]
     impl ChannelRepository for TestChannelRepo {
         async fn find_by_id(&self, channel_id: ChannelId) -> AppResult<Option<ChannelSnapshot>> {
-            Ok(Some(make_snapshot(channel_id, &["default"], 10, 100, &["gpt-4.1"])))
+            Ok(Some(make_snapshot(
+                channel_id,
+                &["default"],
+                10,
+                100,
+                &["gpt-4.1"],
+            )))
         }
 
         async fn list_enabled(&self) -> AppResult<Vec<ChannelSnapshot>> {

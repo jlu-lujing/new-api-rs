@@ -22,10 +22,7 @@ impl ProviderError {
         }
     }
 
-    pub fn bad_request(
-        provider_code: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
+    pub fn bad_request(provider_code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             http_status: Some(400),
             provider_code: Some(provider_code.into()),
@@ -35,10 +32,7 @@ impl ProviderError {
         }
     }
 
-    pub fn upstream_failure(
-        provider_code: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
+    pub fn upstream_failure(provider_code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             http_status: Some(502),
             provider_code: Some(provider_code.into()),

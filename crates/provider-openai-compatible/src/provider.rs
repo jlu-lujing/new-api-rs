@@ -5,8 +5,8 @@ use provider_core::{
     OperationKind, Provider, ProviderError, ProviderKind, ProviderRequest, ProviderResponse,
     ProviderResult, StreamResponse, UsageSummary,
 };
-use serde_json::{json, Value};
 use relay_support::{chat_completion_payload, embeddings_payload, responses_payload};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub struct OpenAiCompatibleProvider {
@@ -77,7 +77,12 @@ mod tests {
                 ProviderResponse::Json(json) => {
                     assert_eq!(json.status, 200);
                     let payload: Value = serde_json::from_str(&json.payload).unwrap();
-                    assert!(payload.as_object().map(|object| !object.is_empty()).unwrap_or(false));
+                    assert!(
+                        payload
+                            .as_object()
+                            .map(|object| !object.is_empty())
+                            .unwrap_or(false)
+                    );
                 }
                 _ => panic!("expected Json response"),
             }
@@ -93,6 +98,84 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.message.contains("openai-compatible provider skeleton"));
+    }
+
+    #[tokio::test]
+    async fn chat_completion_uses_messages_content_from_request_body() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::ChatCompletions);
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "messages": [{"role": "user", "content": "provider chat text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert!(json.payload.contains("provider chat text"));
+    }
+
+    #[tokio::test]
+    async fn responses_uses_input_content_from_request_body() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::Responses);
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "input": [{"role": "user", "content": "provider response text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert!(json.payload.contains("provider response text"));
+    }
+
+    #[tokio::test]
+    async fn embeddings_uses_input_length_from_request_body() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::Embeddings);
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "input": "embed me"
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert_eq!(json.usage.and_then(|usage| usage.total_tokens), Some(8));
+    }
+
+    #[tokio::test]
+    async fn legacy_completion_uses_prompt_from_request_body() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::LegacyCompletions);
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "prompt": "provider prompt text"
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert!(
+            payload["choices"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("provider prompt text")
+        );
     }
 }
 
@@ -135,8 +218,10 @@ impl Provider for OpenAiCompatibleProvider {
         }
 
         if should_fail_primary(&request) {
-            let mut error =
-                ProviderError::upstream_failure("simulated_primary_failure", "simulated primary channel failure");
+            let mut error = ProviderError::upstream_failure(
+                "simulated_primary_failure",
+                "simulated primary channel failure",
+            );
             for patch in &self.patches {
                 patch.rewrite_error(&mut error);
             }
@@ -148,14 +233,18 @@ impl Provider for OpenAiCompatibleProvider {
             OperationKind::RetrieveModel => retrieve_model_response(&request),
             OperationKind::ChatCompletions => {
                 if matches!(request.options.stream_mode, kernel::StreamMode::Sse) {
-                    return Ok(ProviderResponse::Stream(chat_completion_stream_response(&request)));
+                    return Ok(ProviderResponse::Stream(chat_completion_stream_response(
+                        &request,
+                    )));
                 }
                 chat_completion_response(&request)
             }
             OperationKind::LegacyCompletions => legacy_completion_response(&request),
             OperationKind::Responses | OperationKind::ResponsesCompact => {
                 if matches!(request.options.stream_mode, kernel::StreamMode::Sse) {
-                    return Ok(ProviderResponse::Stream(responses_stream_response(&request)));
+                    return Ok(ProviderResponse::Stream(responses_stream_response(
+                        &request,
+                    )));
                 }
                 responses_response(&request)
             }
@@ -167,11 +256,13 @@ impl Provider for OpenAiCompatibleProvider {
             OperationKind::AudioSpeech => audio_speech_response(&request),
             OperationKind::Rerank => rerank_response(&request),
             OperationKind::Realtime => {
-                return Ok(ProviderResponse::Realtime(provider_core::RealtimeResponse {
-                    protocol: "websocket".into(),
-                    target: format!("wss://realtime.invalid/{}", request.model.upstream),
-                    session_id: Some(format!("rt-{}", request.model.upstream)),
-                }));
+                return Ok(ProviderResponse::Realtime(
+                    provider_core::RealtimeResponse {
+                        protocol: "websocket".into(),
+                        target: format!("wss://realtime.invalid/{}", request.model.upstream),
+                        session_id: Some(format!("rt-{}", request.model.upstream)),
+                    },
+                ));
             }
             _ => {
                 let mut error =
@@ -227,16 +318,14 @@ fn retrieve_model_response(request: &ProviderRequest) -> provider_core::JsonResp
 }
 
 fn chat_completion_response(request: &ProviderRequest) -> provider_core::JsonResponse {
-    let prompt = extract_body_text(request)
-        .unwrap_or_else(|| "stub reply".to_string());
+    let prompt = extract_body_text(request).unwrap_or_else(|| "stub reply".to_string());
     let text = format!("stub chat completion for {}", prompt);
     let payload = chat_completion_payload(&request.model.upstream, &channel_label(request), &text);
     json_response(payload, Some(usage_for_text(&text)))
 }
 
 fn chat_completion_stream_response(request: &ProviderRequest) -> StreamResponse {
-    let prompt = extract_body_text(request)
-        .unwrap_or_else(|| "stub reply".to_string());
+    let prompt = extract_body_text(request).unwrap_or_else(|| "stub reply".to_string());
     let text = format!("stub chat completion for {}", prompt);
     let interrupted = request.model.requested.contains("stream-interrupted");
     StreamResponse {
@@ -263,8 +352,7 @@ fn chat_completion_stream_response(request: &ProviderRequest) -> StreamResponse 
 }
 
 fn legacy_completion_response(request: &ProviderRequest) -> provider_core::JsonResponse {
-    let prompt = extract_body_field(request, "prompt")
-        .unwrap_or_else(|| "stub".to_string());
+    let prompt = extract_body_field(request, "prompt").unwrap_or_else(|| "stub".to_string());
     let text = format!("legacy completion for {}", prompt);
     json_response(
         json!({
@@ -283,15 +371,13 @@ fn legacy_completion_response(request: &ProviderRequest) -> provider_core::JsonR
 }
 
 fn responses_response(request: &ProviderRequest) -> provider_core::JsonResponse {
-    let summary = extract_body_text(request)
-        .unwrap_or_else(|| "stub response".to_string());
+    let summary = extract_body_text(request).unwrap_or_else(|| "stub response".to_string());
     let payload = responses_payload(&request.model.upstream, &channel_label(request), &summary);
     json_response(payload, Some(usage_for_text(&summary)))
 }
 
 fn responses_stream_response(request: &ProviderRequest) -> StreamResponse {
-    let summary = extract_body_text(request)
-        .unwrap_or_else(|| "stub response".to_string());
+    let summary = extract_body_text(request).unwrap_or_else(|| "stub response".to_string());
     let interrupted = request.model.requested.contains("stream-interrupted");
     StreamResponse {
         content_type: "text/event-stream".into(),

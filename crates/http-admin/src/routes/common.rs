@@ -1,4 +1,10 @@
+use axum::{
+    Json,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
 use serde::Serialize;
+use serde_json::json;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct ApiEnvelope<T> {
@@ -25,47 +31,71 @@ impl<T> ApiEnvelope<T> {
     }
 }
 
+pub(crate) fn ok<T: Serialize>(data: T) -> impl IntoResponse {
+    (StatusCode::OK, Json(ApiEnvelope::ok(data)))
+}
+
+pub(crate) fn created<T: Serialize>(message: &'static str, data: T) -> impl IntoResponse {
+    (StatusCode::CREATED, Json(ApiEnvelope::with_message(message, data)))
+}
+
+pub(crate) fn bad_request(message: &'static str) -> impl IntoResponse {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ApiEnvelope::with_message(message, json!(null))),
+    )
+}
+
+pub(crate) fn not_found(message: &'static str) -> impl IntoResponse {
+    (
+        StatusCode::NOT_FOUND,
+        Json(ApiEnvelope::with_message(message, json!(null))),
+    )
+}
+
+pub(crate) fn internal_error(message: &'static str) -> impl IntoResponse {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ApiEnvelope::with_message(message, json!(null))),
+    )
+}
+
+pub(crate) fn actor_name(headers: &HeaderMap) -> String {
+    headers
+        .get("x-user-name")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("system")
+        .to_string()
+}
+
+pub(crate) fn or_internal<T, E>(
+    result: Result<T, E>,
+    message: &'static str,
+) -> Result<T, Response> {
+    result.map_err(|_| internal_error(message).into_response())
+}
+
+pub(crate) fn or_not_found<T>(
+    value: Option<T>,
+    message: &'static str,
+) -> Result<T, Response> {
+    value.ok_or_else(|| not_found(message).into_response())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct UserSettingData {
-    theme: &'static str,
-    language: &'static str,
-    notifications: bool,
+    pub(crate) theme: String,
+    pub(crate) language: String,
+    pub(crate) notifications: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct SelfUserData {
-    id: i64,
-    username: &'static str,
-    role: i32,
-    group: &'static str,
-    permissions: Vec<&'static str>,
-    sidebar_modules: Vec<&'static str>,
-    setting: UserSettingData,
-}
-
-pub(crate) fn stub_user() -> SelfUserData {
-    SelfUserData {
-        id: 1000,
-        username: "root",
-        role: 100,
-        group: "default",
-        permissions: vec![
-            "dashboard.view",
-            "token.manage",
-            "channel.manage",
-            "pricing.view",
-        ],
-        sidebar_modules: vec![
-            "dashboard",
-            "channel",
-            "token",
-            "pricing",
-            "setting",
-        ],
-        setting: UserSettingData {
-            theme: "light",
-            language: "en",
-            notifications: true,
-        },
-    }
+    pub(crate) id: i64,
+    pub(crate) username: String,
+    pub(crate) role: i32,
+    pub(crate) group: String,
+    pub(crate) permissions: Vec<String>,
+    pub(crate) sidebar_modules: Vec<String>,
+    pub(crate) setting: UserSettingData,
 }

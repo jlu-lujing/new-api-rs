@@ -27,7 +27,7 @@ pub struct WorkerDescriptor {
     pub run_in_background: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct WorkerSpec {
     pub kind: WorkerKind,
     pub name: &'static str,
@@ -199,8 +199,15 @@ fn interval_codex_usage_sync(settings: &WorkerRuntimeSettings) -> Duration {
     Duration::from_secs(settings.codex_usage_sync_interval_seconds)
 }
 
-fn execute_runtime_snapshot_refresh<'a>(ctx: &'a WorkerExecutionContext) -> WorkerExecuteFuture<'a> {
-    Box::pin(async move { ctx.runtime_snapshot_refresh_service.refresh_all().await.map(Into::into) })
+fn execute_runtime_snapshot_refresh<'a>(
+    ctx: &'a WorkerExecutionContext,
+) -> WorkerExecuteFuture<'a> {
+    Box::pin(async move {
+        ctx.runtime_snapshot_refresh_service
+            .refresh_all()
+            .await
+            .map(Into::into)
+    })
 }
 
 fn execute_runtime_config_reload<'a>(ctx: &'a WorkerExecutionContext) -> WorkerExecuteFuture<'a> {
@@ -211,7 +218,9 @@ fn execute_runtime_config_reload<'a>(ctx: &'a WorkerExecutionContext) -> WorkerE
     })
 }
 
-fn execute_codex_credential_refresh<'a>(ctx: &'a WorkerExecutionContext) -> WorkerExecuteFuture<'a> {
+fn execute_codex_credential_refresh<'a>(
+    ctx: &'a WorkerExecutionContext,
+) -> WorkerExecuteFuture<'a> {
     Box::pin(async move {
         let result = ctx.codex_refresh_service.refresh(RefreshRequest {
             channel_id: 1,
@@ -252,7 +261,8 @@ impl From<&RuntimeConfig> for RuntimeConfigReloadResult {
             retry_times: value.retry_times,
             channel_affinity_enabled: value.channel_affinity_enabled,
             model_request_rate_limit_enabled: value.model_request_rate_limit_enabled,
-            runtime_snapshot_refresh_interval_seconds: value.runtime_snapshot_refresh_interval_seconds,
+            runtime_snapshot_refresh_interval_seconds: value
+                .runtime_snapshot_refresh_interval_seconds,
             runtime_config_reload_interval_seconds: value.runtime_config_reload_interval_seconds,
         }
     }
@@ -399,9 +409,15 @@ impl WorkerRunResult {
 
     fn format_with(&self, spec: &WorkerSpec) -> (u16, String) {
         if self.spec().kind != spec.kind {
-            return (500, format!("{} failed: mismatched worker result", spec.name));
+            return (
+                500,
+                format!("{} failed: mismatched worker result", spec.name),
+            );
         }
-        (200, format!("{} {} {}", spec.name, spec.action, self.summary_message()))
+        (
+            200,
+            format!("{} {} {}", spec.name, spec.action, self.summary_message()),
+        )
     }
 }
 
@@ -416,17 +432,11 @@ impl WorkerPlan {
         &self.descriptor
     }
 
-    fn build_event(
-        &self,
-        result: &anyhow::Result<WorkerRunResult>,
-    ) -> RequestEvent {
+    fn build_event(&self, result: &anyhow::Result<WorkerRunResult>) -> RequestEvent {
         self.spec.event(result)
     }
 
-    pub async fn run_once(
-        &self,
-        ctx: &WorkerExecutionContext,
-    ) -> anyhow::Result<WorkerRunResult> {
+    pub async fn run_once(&self, ctx: &WorkerExecutionContext) -> anyhow::Result<WorkerRunResult> {
         let result = self.spec.execute(ctx).await;
 
         ctx.observability
@@ -522,7 +532,7 @@ pub fn spawn_background_workers(app: &Application) -> Vec<tokio::task::JoinHandl
 
 pub fn build_router(app: &Application) -> Router {
     Router::new()
-        .merge(http_admin::router())
+        .merge(http_admin::router_with_state(app.admin_state.clone()))
         .merge(http_relay::router_with_state(app.relay_routes.clone()))
 }
 
@@ -530,6 +540,8 @@ pub fn build_router(app: &Application) -> Router {
 mod tests {
     use super::*;
     use crate::app;
+    use axum::body::{Body, to_bytes};
+    use serde_json::Value;
 
     #[tokio::test]
     async fn initialize_application_refreshes_runtime_snapshots() {
@@ -560,7 +572,11 @@ mod tests {
         assert!(events.iter().any(|event| {
             event.fields.route_tag == RouteTag::Worker
                 && event.fields.path == "/internal/workers/runtime-snapshot-refresh"
-                && event.message.as_deref().unwrap_or("").contains("channel_snapshots=3")
+                && event
+                    .message
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("channel_snapshots=3")
         }));
     }
 
@@ -600,6 +616,360 @@ mod tests {
         assert_eq!(result.token_identity_count, 3);
         assert_eq!(result.token_policy_count, 3);
         assert_eq!(result.channel_snapshot_count, 3);
+    }
+
+    #[tokio::test]
+    async fn build_router_serves_admin_models_route_from_application_state() {
+        let application = app::build_application().unwrap();
+        let router = build_router(&application);
+        let status_request = axum::http::Request::builder()
+            .uri("/api/status")
+            .body(Body::empty())
+            .unwrap();
+        let status_response =
+            tower::util::ServiceExt::oneshot(router.clone(), status_request).await.unwrap();
+        assert_eq!(status_response.status(), axum::http::StatusCode::OK);
+        let status_body = to_bytes(status_response.into_body(), usize::MAX).await.unwrap();
+        let status_payload: Value = serde_json::from_slice(&status_body).unwrap();
+        assert_eq!(status_payload["data"]["admin_backend"], "file");
+        assert_eq!(status_payload["data"]["admin_persistent"], true);
+        assert!(status_payload["data"]["admin_backend_path"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("admin-query-store"));
+
+        let request = axum::http::Request::builder()
+            .uri("/api/models")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .body(Body::empty())
+            .unwrap();
+
+        let response = tower::util::ServiceExt::oneshot(router.clone(), request).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["data"]["items"][0]["name"], "gpt-4.1");
+        assert!(payload["data"]["vendor_counts"]["openai"].as_u64().unwrap_or_default() >= 1);
+
+        let vendor_request = axum::http::Request::builder()
+            .uri("/api/vendors")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .body(Body::empty())
+            .unwrap();
+        let vendor_response =
+            tower::util::ServiceExt::oneshot(router.clone(), vendor_request).await.unwrap();
+        assert_eq!(vendor_response.status(), axum::http::StatusCode::OK);
+        let vendor_body = to_bytes(vendor_response.into_body(), usize::MAX).await.unwrap();
+        let vendor_payload: Value = serde_json::from_slice(&vendor_body).unwrap();
+        assert!(vendor_payload["data"]["total"].as_u64().unwrap_or_default() >= 3);
+
+        let vendor_detail_request = axum::http::Request::builder()
+            .uri("/api/vendors/1")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .body(Body::empty())
+            .unwrap();
+        let vendor_detail_response =
+            tower::util::ServiceExt::oneshot(router, vendor_detail_request).await.unwrap();
+        assert_eq!(vendor_detail_response.status(), axum::http::StatusCode::OK);
+        let vendor_detail_body = to_bytes(vendor_detail_response.into_body(), usize::MAX).await.unwrap();
+        let vendor_detail_payload: Value = serde_json::from_slice(&vendor_detail_body).unwrap();
+        assert_eq!(vendor_detail_payload["data"]["name"], "openai");
+    }
+
+    #[tokio::test]
+    async fn build_router_persists_admin_token_write_routes_from_application_state() {
+        let application = app::build_application().unwrap();
+        let router = build_router(&application);
+
+        let create_request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/token")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "server token",
+                    "group": "ops"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let create_response =
+            tower::util::ServiceExt::oneshot(router.clone(), create_request).await.unwrap();
+        assert_eq!(create_response.status(), axum::http::StatusCode::CREATED);
+        let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
+        let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
+        assert_eq!(create_payload["data"]["name"], "server token");
+
+        let update_request = axum::http::Request::builder()
+            .method("PUT")
+            .uri("/api/token")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": 3,
+                    "name": "server token v2",
+                    "group": "ops"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let update_response =
+            tower::util::ServiceExt::oneshot(router.clone(), update_request).await.unwrap();
+        assert_eq!(update_response.status(), axum::http::StatusCode::OK);
+
+        let detail_request = axum::http::Request::builder()
+            .uri("/api/token/3")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .body(Body::empty())
+            .unwrap();
+        let detail_response =
+            tower::util::ServiceExt::oneshot(router, detail_request).await.unwrap();
+        assert_eq!(detail_response.status(), axum::http::StatusCode::OK);
+        let detail_body = to_bytes(detail_response.into_body(), usize::MAX).await.unwrap();
+        let detail_payload: Value = serde_json::from_slice(&detail_body).unwrap();
+        assert_eq!(detail_payload["data"]["name"], "server token v2");
+        assert_eq!(detail_payload["data"]["group"], "ops");
+    }
+
+    #[tokio::test]
+    async fn build_router_persists_admin_channel_write_routes_from_application_state() {
+        let application = app::build_application().unwrap();
+        let router = build_router(&application);
+
+        let create_request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/channel")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "server-channel",
+                    "group": "default",
+                    "models": ["gpt-4.1"]
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let create_response =
+            tower::util::ServiceExt::oneshot(router.clone(), create_request).await.unwrap();
+        assert_eq!(create_response.status(), axum::http::StatusCode::CREATED);
+        let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
+        let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
+        assert_eq!(create_payload["data"]["name"], "server-channel");
+
+        let update_request = axum::http::Request::builder()
+            .method("PUT")
+            .uri("/api/channel")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": 3,
+                    "name": "server-channel-v2",
+                    "group": "ops",
+                    "models": ["gpt-4.1"]
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let update_response =
+            tower::util::ServiceExt::oneshot(router.clone(), update_request).await.unwrap();
+        assert_eq!(update_response.status(), axum::http::StatusCode::OK);
+        let update_body = to_bytes(update_response.into_body(), usize::MAX).await.unwrap();
+        let update_payload: Value = serde_json::from_slice(&update_body).unwrap();
+        assert_eq!(update_payload["data"]["name"], "server-channel-v2");
+        assert_eq!(update_payload["data"]["group"], "ops");
+
+        let list_request = axum::http::Request::builder()
+            .uri("/api/channel")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .body(Body::empty())
+            .unwrap();
+        let list_response = tower::util::ServiceExt::oneshot(router, list_request).await.unwrap();
+        assert_eq!(list_response.status(), axum::http::StatusCode::OK);
+        let list_body = to_bytes(list_response.into_body(), usize::MAX).await.unwrap();
+        let list_payload: Value = serde_json::from_slice(&list_body).unwrap();
+        assert!(list_payload["data"]["total"].as_u64().unwrap_or_default() >= 3);
+        assert!(list_payload.to_string().contains("server-channel-v2"));
+    }
+
+    #[tokio::test]
+    async fn build_router_persists_admin_model_write_routes_from_application_state() {
+        let application = app::build_application().unwrap();
+        let router = build_router(&application);
+
+        let create_request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/models")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "server-model",
+                    "vendor_id": 1,
+                    "enabled": true
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let create_response =
+            tower::util::ServiceExt::oneshot(router.clone(), create_request).await.unwrap();
+        assert_eq!(create_response.status(), axum::http::StatusCode::CREATED);
+        let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
+        let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
+        assert_eq!(create_payload["data"]["name"], "server-model");
+
+        let update_request = axum::http::Request::builder()
+            .method("PUT")
+            .uri("/api/models")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": 4,
+                    "name": "server-model-v2",
+                    "vendor_id": 1,
+                    "enabled": false
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let update_response =
+            tower::util::ServiceExt::oneshot(router.clone(), update_request).await.unwrap();
+        assert_eq!(update_response.status(), axum::http::StatusCode::OK);
+        let update_body = to_bytes(update_response.into_body(), usize::MAX).await.unwrap();
+        let update_payload: Value = serde_json::from_slice(&update_body).unwrap();
+        assert_eq!(update_payload["data"]["name"], "server-model-v2");
+        assert_eq!(update_payload["data"]["status"], "disabled");
+
+        let detail_request = axum::http::Request::builder()
+            .uri("/api/models/4")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .body(Body::empty())
+            .unwrap();
+        let detail_response =
+            tower::util::ServiceExt::oneshot(router, detail_request).await.unwrap();
+        assert_eq!(detail_response.status(), axum::http::StatusCode::OK);
+        let detail_body = to_bytes(detail_response.into_body(), usize::MAX).await.unwrap();
+        let detail_payload: Value = serde_json::from_slice(&detail_body).unwrap();
+        assert_eq!(detail_payload["data"]["name"], "server-model-v2");
+        assert_eq!(detail_payload["data"]["status"], "disabled");
+    }
+
+    #[tokio::test]
+    async fn build_router_persists_admin_vendor_write_routes_from_application_state() {
+        let application = app::build_application().unwrap();
+        let router = build_router(&application);
+
+        let create_request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/vendors")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "server-vendor",
+                    "description": "Server Vendor"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let create_response =
+            tower::util::ServiceExt::oneshot(router.clone(), create_request).await.unwrap();
+        assert_eq!(create_response.status(), axum::http::StatusCode::CREATED);
+        let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
+        let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
+        assert_eq!(create_payload["data"]["name"], "server-vendor");
+
+        let update_request = axum::http::Request::builder()
+            .method("PUT")
+            .uri("/api/vendors")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": 4,
+                    "name": "server-vendor-v2",
+                    "description": "Server Vendor V2"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let update_response =
+            tower::util::ServiceExt::oneshot(router.clone(), update_request).await.unwrap();
+        assert_eq!(update_response.status(), axum::http::StatusCode::OK);
+        let update_body = to_bytes(update_response.into_body(), usize::MAX).await.unwrap();
+        let update_payload: Value = serde_json::from_slice(&update_body).unwrap();
+        assert_eq!(update_payload["data"]["name"], "server-vendor-v2");
+
+        let detail_request = axum::http::Request::builder()
+            .uri("/api/vendors/4")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .body(Body::empty())
+            .unwrap();
+        let detail_response =
+            tower::util::ServiceExt::oneshot(router, detail_request).await.unwrap();
+        assert_eq!(detail_response.status(), axum::http::StatusCode::OK);
+        let detail_body = to_bytes(detail_response.into_body(), usize::MAX).await.unwrap();
+        let detail_payload: Value = serde_json::from_slice(&detail_body).unwrap();
+        assert_eq!(detail_payload["data"]["name"], "server-vendor-v2");
+    }
+
+    #[tokio::test]
+    async fn build_router_serves_relay_chat_route_from_application_state() {
+        let application = app::build_application().unwrap();
+        let router = build_router(&application);
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("authorization", "Bearer sk-test")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "model": "gpt-4.1",
+                    "messages": [{"role": "user", "content": "server route chat"}]
+                })
+                .to_string(),
+            ))
+            .unwrap();
+
+        let response = tower::util::ServiceExt::oneshot(router, request).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert!(payload.to_string().contains("server route chat"));
     }
 
     #[tokio::test]
@@ -691,7 +1061,10 @@ mod tests {
             next_expire_unix: 86_400,
             access_token: "refreshed-1".into(),
         };
-        assert_eq!(result.worker_spec().kind, WorkerKind::CodexCredentialRefresh);
+        assert_eq!(
+            result.worker_spec().kind,
+            WorkerKind::CodexCredentialRefresh
+        );
         let fields = result.summary_fields();
         assert!(fields.contains(&("channel_id", "1".to_string())));
         assert!(fields.contains(&("next_expire_unix", "86400".to_string())));
@@ -783,10 +1156,7 @@ mod tests {
         assert_eq!(result.worker_spec().kind, WorkerKind::RuntimeConfigReload);
         let fields = result.summary_fields();
         assert!(fields.contains(&("retry_times", "3".to_string())));
-        assert!(fields.contains(&(
-            "runtime_config_reload_interval_seconds",
-            "300".to_string()
-        )));
+        assert!(fields.contains(&("runtime_config_reload_interval_seconds", "300".to_string())));
     }
 
     #[test]
@@ -807,24 +1177,31 @@ mod tests {
         let event = worker.build_event(&result);
 
         assert_eq!(event.fields.route_tag, RouteTag::Worker);
-        assert_eq!(event.fields.path, "/internal/workers/runtime-snapshot-refresh");
+        assert_eq!(
+            event.fields.path,
+            "/internal/workers/runtime-snapshot-refresh"
+        );
         assert_eq!(event.fields.status, 200);
-        assert!(event
-            .message
-            .as_deref()
-            .unwrap_or("")
-            .contains("token_identities=3"));
+        assert!(
+            event
+                .message
+                .as_deref()
+                .unwrap_or("")
+                .contains("token_identities=3")
+        );
     }
 
     #[test]
     fn worker_spec_formats_failure_message() {
         let spec = *WorkerSpec::for_kind(WorkerKind::RuntimeSnapshotRefresh);
-        let result: anyhow::Result<WorkerRunResult> =
-            Err(anyhow::anyhow!("boom"));
+        let result: anyhow::Result<WorkerRunResult> = Err(anyhow::anyhow!("boom"));
 
         let event = spec.event(&result);
 
-        assert_eq!(event.fields.path, "/internal/workers/runtime-snapshot-refresh");
+        assert_eq!(
+            event.fields.path,
+            "/internal/workers/runtime-snapshot-refresh"
+        );
         assert_eq!(event.fields.status, 500);
         assert!(event.message.as_deref().unwrap_or("").contains("boom"));
     }
@@ -917,7 +1294,10 @@ mod tests {
         assert_eq!(spec.name, "runtime-snapshot-refresh");
         assert_eq!(spec.variant_name, "runtime_snapshot_refresh");
         assert_eq!(spec.action, "refreshed");
-        assert_eq!(spec.schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert_eq!(
+            spec.schedule_policy,
+            WorkerSchedulePolicy::AfterCompletionDelay
+        );
         let application = app::build_application().unwrap();
         let ctx = worker_planning_context(&application);
         assert_eq!(spec.interval(&ctx), Duration::from_secs(300));
@@ -1021,78 +1401,88 @@ mod tests {
         let application = app::build_application().unwrap();
         let workers = collect_background_workers(&application);
         assert_eq!(workers.len(), 4);
-        assert!(workers.iter().any(|worker| worker.descriptor().name == "runtime-snapshot-refresh"));
-        assert!(workers.iter().any(|worker| worker.descriptor().name == "runtime-config-reload"));
-        assert!(workers.iter().any(|worker| worker.descriptor().name == "codex-credential-refresh"));
-        assert!(workers.iter().any(|worker| worker.descriptor().name == "codex-usage-sync"));
+        assert!(
+            workers
+                .iter()
+                .any(|worker| worker.descriptor().name == "runtime-snapshot-refresh")
+        );
+        assert!(
+            workers
+                .iter()
+                .any(|worker| worker.descriptor().name == "runtime-config-reload")
+        );
+        assert!(
+            workers
+                .iter()
+                .any(|worker| worker.descriptor().name == "codex-credential-refresh")
+        );
+        assert!(
+            workers
+                .iter()
+                .any(|worker| worker.descriptor().name == "codex-usage-sync")
+        );
     }
 
     #[test]
     fn worker_plan_factory_uses_application_interval() {
         let application = app::build_application().unwrap();
         let workers = WorkerPlanFactory::collect(&worker_planning_context(&application));
-        assert!(workers.iter().all(|worker| worker.descriptor().interval == Duration::from_secs(300)));
+        assert!(
+            workers
+                .iter()
+                .all(|worker| worker.descriptor().interval == Duration::from_secs(300))
+        );
     }
 
     #[test]
     fn worker_plan_factory_declares_runtime_refresh_kind() {
         assert_eq!(
-            WorkerPlanFactory::configured_specs(),
+            WorkerPlanFactory::configured_specs()
+                .iter()
+                .map(|spec| spec.kind)
+                .collect::<Vec<_>>(),
             WORKER_KIND_REGISTRY
+                .iter()
+                .map(|spec| spec.kind)
+                .collect::<Vec<_>>()
         );
     }
 
     #[test]
     fn worker_kind_registry_lists_runtime_refresh() {
-        assert_eq!(
-            WORKER_KIND_REGISTRY,
-            &[
-                WorkerSpec {
-                    kind: WorkerKind::RuntimeSnapshotRefresh,
-                    name: "runtime-snapshot-refresh",
-                    variant_name: "runtime_snapshot_refresh",
-                    action: "refreshed",
-                    interval: interval_runtime_snapshot_refresh,
-                    schedule_policy: WorkerSchedulePolicy::AfterCompletionDelay,
-                    run_on_startup: true,
-                    run_in_background: true,
-                    execute: execute_runtime_snapshot_refresh,
-                },
-                WorkerSpec {
-                    kind: WorkerKind::RuntimeConfigReload,
-                    name: "runtime-config-reload",
-                    variant_name: "runtime_config_reload",
-                    action: "reloaded",
-                    interval: interval_runtime_config_reload,
-                    schedule_policy: WorkerSchedulePolicy::AfterCompletionDelay,
-                    run_on_startup: true,
-                    run_in_background: true,
-                    execute: execute_runtime_config_reload,
-                },
-                WorkerSpec {
-                    kind: WorkerKind::CodexCredentialRefresh,
-                    name: "codex-credential-refresh",
-                    variant_name: "codex_credential_refresh",
-                    action: "refreshed",
-                    interval: interval_codex_credential_refresh,
-                    schedule_policy: WorkerSchedulePolicy::AfterCompletionDelay,
-                    run_on_startup: true,
-                    run_in_background: true,
-                    execute: execute_codex_credential_refresh,
-                },
-                WorkerSpec {
-                    kind: WorkerKind::CodexUsageSync,
-                    name: "codex-usage-sync",
-                    variant_name: "codex_usage_sync",
-                    action: "synced",
-                    interval: interval_codex_usage_sync,
-                    schedule_policy: WorkerSchedulePolicy::AfterCompletionDelay,
-                    run_on_startup: true,
-                    run_in_background: true,
-                    execute: execute_codex_usage_sync,
-                },
-            ]
-        );
+        let specs = WORKER_KIND_REGISTRY;
+        assert_eq!(specs.len(), 4);
+        assert_eq!(specs[0].kind, WorkerKind::RuntimeSnapshotRefresh);
+        assert_eq!(specs[0].name, "runtime-snapshot-refresh");
+        assert_eq!(specs[0].variant_name, "runtime_snapshot_refresh");
+        assert_eq!(specs[0].action, "refreshed");
+        assert_eq!(specs[0].schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert!(specs[0].run_on_startup);
+        assert!(specs[0].run_in_background);
+
+        assert_eq!(specs[1].kind, WorkerKind::RuntimeConfigReload);
+        assert_eq!(specs[1].name, "runtime-config-reload");
+        assert_eq!(specs[1].variant_name, "runtime_config_reload");
+        assert_eq!(specs[1].action, "reloaded");
+        assert_eq!(specs[1].schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert!(specs[1].run_on_startup);
+        assert!(specs[1].run_in_background);
+
+        assert_eq!(specs[2].kind, WorkerKind::CodexCredentialRefresh);
+        assert_eq!(specs[2].name, "codex-credential-refresh");
+        assert_eq!(specs[2].variant_name, "codex_credential_refresh");
+        assert_eq!(specs[2].action, "refreshed");
+        assert_eq!(specs[2].schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert!(specs[2].run_on_startup);
+        assert!(specs[2].run_in_background);
+
+        assert_eq!(specs[3].kind, WorkerKind::CodexUsageSync);
+        assert_eq!(specs[3].name, "codex-usage-sync");
+        assert_eq!(specs[3].variant_name, "codex_usage_sync");
+        assert_eq!(specs[3].action, "synced");
+        assert_eq!(specs[3].schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert!(specs[3].run_on_startup);
+        assert!(specs[3].run_in_background);
     }
 
     #[test]
@@ -1103,14 +1493,46 @@ mod tests {
         let background = WorkerPlanFactory::background_plans(&ctx);
         assert_eq!(startup.len(), 4);
         assert_eq!(background.len(), 4);
-        assert!(startup.iter().any(|worker| worker.descriptor().name == "runtime-snapshot-refresh"));
-        assert!(startup.iter().any(|worker| worker.descriptor().name == "runtime-config-reload"));
-        assert!(startup.iter().any(|worker| worker.descriptor().name == "codex-credential-refresh"));
-        assert!(startup.iter().any(|worker| worker.descriptor().name == "codex-usage-sync"));
-        assert!(background.iter().any(|worker| worker.descriptor().name == "runtime-snapshot-refresh"));
-        assert!(background.iter().any(|worker| worker.descriptor().name == "runtime-config-reload"));
-        assert!(background.iter().any(|worker| worker.descriptor().name == "codex-credential-refresh"));
-        assert!(background.iter().any(|worker| worker.descriptor().name == "codex-usage-sync"));
+        assert!(
+            startup
+                .iter()
+                .any(|worker| worker.descriptor().name == "runtime-snapshot-refresh")
+        );
+        assert!(
+            startup
+                .iter()
+                .any(|worker| worker.descriptor().name == "runtime-config-reload")
+        );
+        assert!(
+            startup
+                .iter()
+                .any(|worker| worker.descriptor().name == "codex-credential-refresh")
+        );
+        assert!(
+            startup
+                .iter()
+                .any(|worker| worker.descriptor().name == "codex-usage-sync")
+        );
+        assert!(
+            background
+                .iter()
+                .any(|worker| worker.descriptor().name == "runtime-snapshot-refresh")
+        );
+        assert!(
+            background
+                .iter()
+                .any(|worker| worker.descriptor().name == "runtime-config-reload")
+        );
+        assert!(
+            background
+                .iter()
+                .any(|worker| worker.descriptor().name == "codex-credential-refresh")
+        );
+        assert!(
+            background
+                .iter()
+                .any(|worker| worker.descriptor().name == "codex-usage-sync")
+        );
     }
 
     #[test]

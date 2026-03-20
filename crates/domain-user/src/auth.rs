@@ -253,7 +253,10 @@ mod tests {
         let token = extract_token(header, std::iter::empty::<(&str, &str)>()).unwrap();
         assert_eq!(token.kind, TokenKind::Midjourney);
         assert_eq!(token.value, "midjourney-secret");
-        assert_eq!(token.source, AuthTokenSource::Header("mj-api-secret".into()));
+        assert_eq!(
+            token.source,
+            AuthTokenSource::Header("mj-api-secret".into())
+        );
     }
 
     #[test]

@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use kernel::{AppError, AppResult};
 
 use crate::{
-    SubscriptionPlan, SubscriptionPlanRepository, SubscriptionRepository,
-    SubscriptionReservation, UserSubscription,
+    SubscriptionPlan, SubscriptionPlanRepository, SubscriptionRepository, SubscriptionReservation,
+    UserSubscription,
 };
 
 /// Boundary with domain-billing:
@@ -292,12 +292,12 @@ mod tests {
     #[tokio::test]
     async fn funding_port_reserves_and_refunds() {
         let funding = SubscriptionFundingService::new(TestSubscriptionRepo);
-        let reserved = funding
-            .reserve_subscription(1, "req-2", 80)
+        let reserved = funding.reserve_subscription(1, "req-2", 80).await.unwrap();
+        assert_eq!(reserved, Some(80));
+        funding
+            .settle_subscription_delta(1, "req-2", -10)
             .await
             .unwrap();
-        assert_eq!(reserved, Some(80));
-        funding.settle_subscription_delta(1, "req-2", -10).await.unwrap();
         funding.refund_subscription(1, "req-2").await.unwrap();
     }
 }

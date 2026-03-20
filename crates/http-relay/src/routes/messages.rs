@@ -1,40 +1,34 @@
-use super::support::execute_stub_json_operation_for_provider;
+use super::support::{execute_json_operation_for_provider, invalid_request_response};
 use crate::RelayRouteState;
 use axum::{
-    extract::State,
-    response::Response,
-    http::{HeaderMap, Uri},
     Json,
+    extract::State,
+    http::{HeaderMap, Uri},
+    response::Response,
 };
 use kernel::StreamMode;
 use provider_core::{OperationKind, ProviderKind};
-use serde::Deserialize;
-
-#[derive(Debug, Deserialize)]
-pub struct MessagesRequest {
-    pub model: String,
-    pub instructions: String,
-}
+use serde_json::Value;
 
 pub async fn create_message(
     State(state): State<RelayRouteState>,
     headers: HeaderMap,
     uri: Uri,
-    Json(body): Json<MessagesRequest>,
+    Json(body): Json<Value>,
 ) -> Response {
-    execute_stub_json_operation_for_provider(
+    let Some(model) = body.get("model").and_then(Value::as_str) else {
+        return invalid_request_response(&state, "/v1/messages", "missing `model`");
+    };
+    execute_json_operation_for_provider(
         &state,
         ProviderKind::Anthropic,
         OperationKind::Messages,
-        &body.model,
+        model,
         StreamMode::None,
         "/v1/messages",
         &headers,
         &uri,
-        &serde_json::json!({
-            "instructions": body.instructions,
-            "model": body.model
-        }),
+        &body,
     )
     .await
 }
@@ -46,10 +40,11 @@ mod tests {
         body::Body,
         http::{Request, StatusCode},
     };
+    use serde_json::Value;
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn messages_route_returns_stub() {
+    async fn messages_route_passes_messages_payload_to_provider() {
         let app = crate::router_with_state(support::test_state());
         let request = Request::builder()
             .method("POST")
@@ -59,7 +54,7 @@ mod tests {
             .body(Body::from(
                 serde_json::json!({
                     "model": "claude-3",
-                    "instructions": "say hi"
+                    "messages": [{"role": "user", "content": "anthropic route text"}]
                 })
                 .to_string(),
             ))
@@ -67,5 +62,8 @@ mod tests {
 
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert!(payload.to_string().contains("anthropic route text"));
     }
 }

@@ -1,4 +1,4 @@
-use super::support::{execute_stub_json_operation_for_provider, infer_provider_kind};
+use super::support::{execute_json_operation_for_provider, infer_provider_kind};
 use crate::RelayRouteState;
 use axum::{
     extract::{Path, State},
@@ -14,7 +14,7 @@ pub async fn list_models(
     uri: Uri,
 ) -> Response {
     let provider_kind = infer_provider_kind(&headers, &uri);
-    execute_stub_json_operation_for_provider(
+    execute_json_operation_for_provider(
         &state,
         provider_kind,
         OperationKind::ListModels,
@@ -35,7 +35,7 @@ pub async fn get_model(
     Path(model_id): Path<String>,
 ) -> Response {
     let provider_kind = infer_provider_kind(&headers, &uri);
-    execute_stub_json_operation_for_provider(
+    execute_json_operation_for_provider(
         &state,
         provider_kind,
         OperationKind::RetrieveModel,

@@ -1,7 +1,17 @@
-use axum::Json;
+use crate::AdminState;
+use crate::admin_service::{AdminReadService, AdminWriteService};
+use crate::audit::append_admin_audit_log;
+use crate::repository::AdminChannelRecord;
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::HeaderMap,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use serde::{Deserialize, Serialize};
 
-use super::common::ApiEnvelope;
+use super::common::{ApiEnvelope, actor_name, bad_request, created, ok, or_internal, or_not_found};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ChannelItem {
@@ -28,57 +38,318 @@ pub(crate) struct ChannelMutation {
     models: Vec<String>,
 }
 
-pub async fn list_channels() -> Json<ApiEnvelope<ChannelListData>> {
-    let items = stub_channels();
-    Json(ApiEnvelope::ok(ChannelListData {
+pub async fn list_channels(State(state): State<AdminState>) -> Response {
+    let items = match or_internal(
+        AdminReadService.list_channel_views(&state).await,
+        "channel repository failure",
+    ) {
+        Ok(items) => items,
+        Err(response) => return response,
+    }
+        .into_iter()
+        .map(Into::into)
+        .collect::<Vec<_>>();
+    ok(ChannelListData {
         total: items.len(),
         items,
         page: 0,
         page_size: 20,
-    }))
+    })
+    .into_response()
 }
 
-pub async fn create_channel(Json(body): Json<ChannelMutation>) -> Json<ApiEnvelope<ChannelItem>> {
-    Json(ApiEnvelope::with_message(
-        "created",
-        ChannelItem {
-            id: body.id.unwrap_or(100),
-            name: body.name,
-            group: body.group,
-            status: "enabled".into(),
-            models: body.models,
-        },
-    ))
+pub async fn get_channel(
+    State(state): State<AdminState>,
+    Path(id): Path<i64>,
+) -> Response {
+    let channel = match or_internal(
+        AdminReadService.get_channel_view(&state, id).await,
+        "channel repository failure",
+    ) {
+        Ok(channel) => channel.map(ChannelItem::from),
+        Err(response) => return response,
+    };
+    let channel = match or_not_found(channel, "channel not found") {
+        Ok(channel) => channel,
+        Err(response) => return response,
+    };
+    ok(channel).into_response()
 }
 
-pub async fn update_channel(Json(body): Json<ChannelMutation>) -> Json<ApiEnvelope<ChannelItem>> {
-    Json(ApiEnvelope::with_message(
-        "updated",
-        ChannelItem {
-            id: body.id.unwrap_or(1),
-            name: body.name,
-            group: body.group,
-            status: "enabled".into(),
-            models: body.models,
-        },
-    ))
+pub async fn create_channel(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Json(body): Json<ChannelMutation>,
+) -> Response {
+    let actor_name = actor_name(&headers);
+    let channel = AdminWriteService
+        .create_channel(&state, actor_name, body.name, body.group, body.models)
+        .await;
+    let channel = match or_internal(channel, "channel repository failure") {
+        Ok(channel) => channel,
+        Err(response) => return response,
+    };
+    if state.db_pools.is_none() {
+        append_admin_audit_log(
+            &state,
+            &headers,
+            format!("channel:create:{}", channel.name),
+            "success",
+        )
+        .await;
+    }
+    created("created", ChannelItem::from(channel)).into_response()
 }
 
-fn stub_channels() -> Vec<ChannelItem> {
-    vec![
-        ChannelItem {
-            id: 1,
-            name: "openai-primary".into(),
-            group: "default".into(),
-            status: "enabled".into(),
-            models: vec!["gpt-4.1".into(), "gpt-4o".into()],
-        },
-        ChannelItem {
-            id: 2,
-            name: "anthropic-fallback".into(),
-            group: "fallback".into(),
-            status: "enabled".into(),
-            models: vec!["claude-3-7-sonnet".into()],
-        },
-    ]
+pub async fn update_channel(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Json(body): Json<ChannelMutation>,
+) -> Response {
+    let Some(id) = body.id else {
+        return bad_request("channel id is required").into_response();
+    };
+    let actor_name = actor_name(&headers);
+    let channel = AdminWriteService
+        .update_channel(&state, actor_name, id, body.name, body.group, body.models)
+        .await;
+    let channel = match or_internal(channel, "channel repository failure") {
+        Ok(channel) => channel,
+        Err(response) => return response,
+    };
+    let channel = match or_not_found(channel, "channel not found") {
+        Ok(channel) => channel,
+        Err(response) => return response,
+    };
+    if state.db_pools.is_none() {
+        append_admin_audit_log(
+            &state,
+            &headers,
+            format!("channel:update:{}", channel.name),
+            "success",
+        )
+        .await;
+    }
+    (
+        StatusCode::OK,
+        Json(ApiEnvelope::with_message("updated", ChannelItem::from(channel))),
+    )
+        .into_response()
+}
+
+impl From<crate::admin_service::AdminChannelView> for ChannelItem {
+    fn from(value: crate::admin_service::AdminChannelView) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            group: value.group,
+            status: value.status,
+            models: value.models,
+        }
+    }
+}
+
+impl From<AdminChannelRecord> for ChannelItem {
+    fn from(value: AdminChannelRecord) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            group: value.group,
+            status: value.status,
+            models: value.models,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::repository::{
+        AdminChannelRecord, AdminChannelRepository, MemoryAdminTokenRepository,
+        MemoryModelRepository, MemoryVendorRepository,
+    };
+    use crate::{AdminState, router_with_state};
+    use async_trait::async_trait;
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use serde_json::Value;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    fn admin_request(method: &str, path: &str, body: Body) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn create_channel_persists_and_returns_created_item() {
+        let app = router_with_state(AdminState::new());
+        let response = app
+            .clone()
+            .oneshot(admin_request(
+                "POST",
+                "/api/channel",
+                Body::from(
+                    serde_json::json!({
+                        "name": "gemini-primary",
+                        "group": "default",
+                        "models": ["gemini-2.5-pro"]
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["data"]["name"], "gemini-primary");
+        assert_eq!(payload["data"]["models"][0], "gemini-2.5-pro");
+
+        let list = app
+            .oneshot(admin_request("GET", "/api/channel", Body::empty()))
+            .await
+            .unwrap();
+        let list_body = to_bytes(list.into_body(), usize::MAX).await.unwrap();
+        let list_payload: Value = serde_json::from_slice(&list_body).unwrap();
+        assert_eq!(list_payload["data"]["total"], 3);
+    }
+
+    #[tokio::test]
+    async fn get_channel_returns_detail_item() {
+        let app = router_with_state(AdminState::new());
+        let response = app
+            .oneshot(admin_request("GET", "/api/channel/1", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["data"]["name"], "openai-primary");
+    }
+
+    #[tokio::test]
+    async fn update_channel_without_existing_id_returns_404() {
+        let app = router_with_state(AdminState::new());
+        let response = app
+            .oneshot(admin_request(
+                "PUT",
+                "/api/channel",
+                Body::from(
+                    serde_json::json!({
+                        "id": 999,
+                        "name": "ghost-channel",
+                        "group": "ops",
+                        "models": ["gpt-4.1"]
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn get_channel_returns_404_for_missing_item() {
+        let app = router_with_state(AdminState::new());
+        let response = app
+            .oneshot(admin_request("GET", "/api/channel/999", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[derive(Clone, Default)]
+    struct FailingChannelRepo;
+
+    #[async_trait]
+    impl AdminChannelRepository for FailingChannelRepo {
+        async fn list_channels(&self) -> Result<Vec<AdminChannelRecord>, String> {
+            Err("boom".into())
+        }
+
+        async fn find_channel(&self, _id: i64) -> Result<Option<AdminChannelRecord>, String> {
+            Err("boom".into())
+        }
+
+        async fn create_channel(
+            &self,
+            _name: String,
+            _group: String,
+            _models: Vec<String>,
+        ) -> Result<AdminChannelRecord, String> {
+            Err("boom".into())
+        }
+
+        async fn update_channel(
+            &self,
+            _id: i64,
+            _name: String,
+            _group: String,
+            _models: Vec<String>,
+        ) -> Result<Option<AdminChannelRecord>, String> {
+            Err("boom".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn channel_routes_return_500_on_repository_failure() {
+        let state = AdminState::with_repositories(
+            Arc::new(MemoryAdminTokenRepository::seeded()),
+            Arc::new(FailingChannelRepo),
+            Arc::new(MemoryModelRepository::seeded()),
+            Arc::new(MemoryVendorRepository::seeded()),
+        );
+        let app = router_with_state(state);
+
+        let list = app
+            .clone()
+            .oneshot(admin_request("GET", "/api/channel", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(list.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let create = app
+            .clone()
+            .oneshot(admin_request(
+                "POST",
+                "/api/channel",
+                Body::from(
+                    serde_json::json!({"name": "x", "group": "y", "models": ["gpt-4.1"]})
+                        .to_string(),
+                ),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(create.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let update = app
+            .clone()
+            .oneshot(admin_request(
+                "PUT",
+                "/api/channel",
+                Body::from(
+                    serde_json::json!({"id": 1, "name": "x", "group": "y", "models": ["gpt-4.1"]})
+                        .to_string(),
+                ),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(update.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let detail = app
+            .oneshot(admin_request("GET", "/api/channel/1", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(detail.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }

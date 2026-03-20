@@ -9,6 +9,4 @@ pub use service::{
     ChannelAffinityService, ChannelHealthService, ChannelResolverService, ChannelSelectionService,
     ChannelService,
 };
-pub use types::{
-    ChannelAffinityDecision, ChannelSnapshot, SelectedChannel, SelectionDecision,
-};
+pub use types::{ChannelAffinityDecision, ChannelSnapshot, SelectedChannel, SelectionDecision};

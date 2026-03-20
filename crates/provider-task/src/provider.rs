@@ -61,7 +61,10 @@ impl TaskProvider for TaskPlatformProvider {
 
 fn submit_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     let platform = task_platform_label(request);
-    let upstream_id = format!("{}_{}_{}", platform, request.channel.channel_id, request.model.upstream);
+    let upstream_id = format!(
+        "{}_{}_{}",
+        platform, request.channel.channel_id, request.model.upstream
+    );
     json_response(
         json!({
             "object": "task.submit",
@@ -79,8 +82,12 @@ fn submit_response(request: &ProviderRequest) -> provider_core::JsonResponse {
 
 fn fetch_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     let platform = task_platform_label(request);
-    let upstream_id = extract_body_field(request, "upstream_id")
-        .unwrap_or_else(|| format!("{}_{}_{}", platform, request.channel.channel_id, request.model.upstream));
+    let upstream_id = extract_body_field(request, "upstream_id").unwrap_or_else(|| {
+        format!(
+            "{}_{}_{}",
+            platform, request.channel.channel_id, request.model.upstream
+        )
+    });
     json_response(
         json!({
             "object": "task.fetch",
@@ -230,7 +237,10 @@ mod tests {
             .to_string(),
         );
 
-        let response = provider.fetch_task(&dummy_context(), request).await.unwrap();
+        let response = provider
+            .fetch_task(&dummy_context(), request)
+            .await
+            .unwrap();
         match response {
             ProviderResponse::Json(resp) => {
                 assert_eq!(resp.status, 200);

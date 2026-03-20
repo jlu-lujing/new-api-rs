@@ -84,12 +84,19 @@ where
         Self { token_repo }
     }
 
-    pub async fn resolve_token_identity(&self, token_value: &str) -> AppResult<Option<TokenIdentity>> {
-        self.token_repo.find_token_identity_by_value(token_value).await
+    pub async fn resolve_token_identity(
+        &self,
+        token_value: &str,
+    ) -> AppResult<Option<TokenIdentity>> {
+        self.token_repo
+            .find_token_identity_by_value(token_value)
+            .await
     }
 
     pub async fn resolve_token_policy(&self, token_value: &str) -> AppResult<Option<TokenPolicy>> {
-        self.token_repo.find_token_policy_by_value(token_value).await
+        self.token_repo
+            .find_token_policy_by_value(token_value)
+            .await
     }
 }
 
@@ -101,7 +108,13 @@ where
     P: PasskeyRepository,
     F: TwoFaRepository,
 {
-    pub fn new(user_repo: U, token_repo: T, oauth_repo: O, passkey_repo: P, two_fa_repo: F) -> Self {
+    pub fn new(
+        user_repo: U,
+        token_repo: T,
+        oauth_repo: O,
+        passkey_repo: P,
+        two_fa_repo: F,
+    ) -> Self {
         Self {
             user_service: UserService::new(user_repo),
             token_service: TokenService::new(token_repo),
@@ -160,7 +173,11 @@ where
     pub async fn resolve_request_context(
         &self,
         ctx: AuthResolutionContext,
-    ) -> AppResult<(Option<AuthenticatedActor>, Option<TokenIdentity>, Option<TokenPolicy>)> {
+    ) -> AppResult<(
+        Option<AuthenticatedActor>,
+        Option<TokenIdentity>,
+        Option<TokenPolicy>,
+    )> {
         let actor = match ctx.session_actor {
             Some(session) => {
                 let group = self
@@ -174,11 +191,19 @@ where
         };
 
         let token_identity = match ctx.token.as_ref() {
-            Some(token) => self.token_service.resolve_token_identity(&token.value).await?,
+            Some(token) => {
+                self.token_service
+                    .resolve_token_identity(&token.value)
+                    .await?
+            }
             None => None,
         };
         let token_policy = match ctx.token.as_ref() {
-            Some(token) => self.token_service.resolve_token_policy(&token.value).await?,
+            Some(token) => {
+                self.token_service
+                    .resolve_token_policy(&token.value)
+                    .await?
+            }
             None => None,
         };
 
@@ -204,19 +229,40 @@ mod tests {
             Ok(Some(SessionActor {
                 actor_id,
                 username: format!("user-{actor_id}"),
-                role: if actor_id == 1 { "root".into() } else { "admin".into() },
+                role: if actor_id == 1 {
+                    "root".into()
+                } else {
+                    "admin".into()
+                },
+            }))
+        }
+
+        async fn find_session_actor_by_username(
+            &self,
+            username: &str,
+        ) -> AppResult<Option<SessionActor>> {
+            let actor_id = if username == "user-1" { 1 } else { 2 };
+            Ok(Some(SessionActor {
+                actor_id,
+                username: username.to_string(),
+                role: if actor_id == 1 {
+                    "root".into()
+                } else {
+                    "admin".into()
+                },
             }))
         }
 
         async fn find_default_group(&self, actor_id: ActorId) -> AppResult<Option<String>> {
-            Ok(Some(if actor_id == 1 { "default".into() } else { "ops".into() }))
+            Ok(Some(if actor_id == 1 {
+                "default".into()
+            } else {
+                "ops".into()
+            }))
         }
 
         async fn list_groups(&self, actor_id: ActorId) -> AppResult<Vec<String>> {
-            Ok(vec![
-                "default".into(),
-                format!("group-{actor_id}"),
-            ])
+            Ok(vec!["default".into(), format!("group-{actor_id}")])
         }
     }
 
@@ -225,7 +271,10 @@ mod tests {
 
     #[async_trait]
     impl TokenRepository for TestTokenRepo {
-        async fn find_token_policy(&self, _token_id: kernel::TokenId) -> AppResult<Option<TokenPolicy>> {
+        async fn find_token_policy(
+            &self,
+            _token_id: kernel::TokenId,
+        ) -> AppResult<Option<TokenPolicy>> {
             Ok(Some(TokenPolicy {
                 cross_group_retry: true,
                 model_limits: vec!["gpt-4.1".into()],
@@ -293,8 +342,16 @@ mod tests {
     #[tokio::test]
     async fn token_service_resolves_identity_and_policy() {
         let service = TokenService::new(TestTokenRepo);
-        let identity = service.resolve_token_identity("sk-test").await.unwrap().unwrap();
-        let policy = service.resolve_token_policy("sk-test").await.unwrap().unwrap();
+        let identity = service
+            .resolve_token_identity("sk-test")
+            .await
+            .unwrap()
+            .unwrap();
+        let policy = service
+            .resolve_token_policy("sk-test")
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(identity.token_name.as_deref(), Some("sk-test"));
         assert!(policy.allows_model("gpt-4.1"));
     }
@@ -312,6 +369,11 @@ mod tests {
         assert_eq!(bootstrap.actor.actor_id, 1);
         assert!(bootstrap.has_passkey);
         assert!(bootstrap.has_two_fa);
-        assert!(bootstrap.permissions.iter().any(|item| item == "root.manage"));
+        assert!(
+            bootstrap
+                .permissions
+                .iter()
+                .any(|item| item == "root.manage")
+        );
     }
 }

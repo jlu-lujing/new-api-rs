@@ -88,12 +88,15 @@ impl BillingSession {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self.state,
-            BillingSessionState::Settled | BillingSessionState::Refunded | BillingSessionState::Failed
+            BillingSessionState::Settled
+                | BillingSessionState::Refunded
+                | BillingSessionState::Failed
         )
     }
 
     pub fn remaining_delta(&self) -> Option<i64> {
-        self.settled_amount.map(|settled| settled - self.reserved_amount)
+        self.settled_amount
+            .map(|settled| settled - self.reserved_amount)
     }
 }
 

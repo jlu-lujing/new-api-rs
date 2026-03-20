@@ -1,0 +1,92 @@
+{
+  "admin.tokens.list": [
+    {
+      "group": "default",
+      "id": 1,
+      "key": "sk-default",
+      "name": "default-token",
+      "status": "enabled"
+    },
+    {
+      "group": "fallback",
+      "id": 2,
+      "key": "sk-fallback",
+      "name": "fallback-token",
+      "status": "enabled"
+    },
+    {
+      "group": "ops",
+      "id": 3,
+      "key": "sk-server-token-3",
+      "name": "server token v2",
+      "status": "enabled"
+    }
+  ],
+  "admin.channels.list": [
+    {
+      "group": "default",
+      "id": 1,
+      "models": [
+        "gpt-4.1",
+        "gpt-4o"
+      ],
+      "name": "openai-primary",
+      "status": "enabled"
+    },
+    {
+      "group": "fallback",
+      "id": 2,
+      "models": [
+        "claude-3-7-sonnet"
+      ],
+      "name": "anthropic-fallback",
+      "status": "enabled"
+    },
+    {
+      "group": "default",
+      "id": 3,
+      "models": [
+        "gpt-4.1"
+      ],
+      "name": "server-channel",
+      "status": "enabled"
+    }
+  ],
+  "admin.vendors.list": [
+    {
+      "description": "OpenAI",
+      "id": 1,
+      "name": "openai"
+    },
+    {
+      "description": "Anthropic",
+      "id": 2,
+      "name": "anthropic"
+    },
+    {
+      "description": "Google",
+      "id": 3,
+      "name": "google"
+    }
+  ],
+  "admin.models.list": [
+    {
+      "id": 1,
+      "name": "gpt-4.1",
+      "status": "Enabled",
+      "vendor_id": 1
+    },
+    {
+      "id": 2,
+      "name": "claude-3-7-sonnet",
+      "status": "Enabled",
+      "vendor_id": 2
+    },
+    {
+      "id": 3,
+      "name": "gemini-2.5-pro",
+      "status": "Enabled",
+      "vendor_id": 3
+    }
+  ]
+}

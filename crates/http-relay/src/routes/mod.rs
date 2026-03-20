@@ -7,9 +7,9 @@ mod health;
 mod images;
 mod messages;
 mod models;
-mod responses;
 mod realtime;
 mod rerank;
+mod responses;
 mod support;
 
 use crate::RelayRouteState;
@@ -34,7 +34,10 @@ pub fn router(state: RelayRouteState) -> Router {
         .route("/v1/rerank", post(rerank::rerank))
         .route("/v1/realtime", get(realtime::create_session))
         .route("/v1beta/models", get(gemini::list_gemini_models))
-        .route("/v1beta/models/*path", post(gemini::relay_gemini_model_path))
+        .route(
+            "/v1beta/models/*path",
+            post(gemini::relay_gemini_model_path),
+        )
         .with_state(state)
 }
 

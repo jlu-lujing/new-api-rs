@@ -1,4 +1,4 @@
-use super::support::execute_stub_json_operation;
+use super::support::execute_json_operation;
 use crate::RelayRouteState;
 use axum::{
     extract::State,
@@ -13,7 +13,7 @@ pub async fn create_session(
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
-    execute_stub_json_operation(
+    execute_json_operation(
         &state,
         OperationKind::Realtime,
         "gpt-realtime",

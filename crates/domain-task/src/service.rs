@@ -1,6 +1,5 @@
 use crate::{
-    TaskCreateCommand, TaskPollCommand, TaskRecord, TaskRepository, TaskState,
-    TaskUpdateCommand,
+    TaskCreateCommand, TaskPollCommand, TaskRecord, TaskRepository, TaskState, TaskUpdateCommand,
 };
 
 #[derive(Default)]
@@ -33,11 +32,7 @@ impl TaskService {
                 current.state, update.next_state
             ));
         }
-        repo.update_state(
-            update.task_id,
-            update.next_state,
-            update.message.as_deref(),
-        )
+        repo.update_state(update.task_id, update.next_state, update.message.as_deref())
             .await
     }
 }
@@ -69,7 +64,8 @@ impl TaskPollingService {
         task_id: i64,
         message: Option<&str>,
     ) -> Result<(), String> {
-        repo.update_state(task_id, TaskState::Succeeded, message).await
+        repo.update_state(task_id, TaskState::Succeeded, message)
+            .await
     }
 }
 
@@ -133,7 +129,8 @@ mod tests {
     #[async_trait]
     impl crate::MidjourneyRepository for MemoryRepo {
         async fn update_progress(&self, task_id: i64, progress: &str) -> Result<(), String> {
-            self.update_state(task_id, TaskState::Running, Some(progress)).await
+            self.update_state(task_id, TaskState::Running, Some(progress))
+                .await
         }
     }
 

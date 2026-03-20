@@ -34,9 +34,9 @@ impl ProviderRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ProviderError, ProviderRequest, ProviderResponse, ProviderResult};
     use async_trait::async_trait;
     use kernel::RequestContext;
-    use crate::{ProviderError, ProviderRequest, ProviderResponse, ProviderResult};
 
     struct DummyProvider;
 
@@ -60,6 +60,9 @@ mod tests {
         let mut registry = ProviderRegistry::new();
         registry.register(Arc::new(DummyProvider));
         assert!(registry.contains(ProviderKind::OpenAiCompatible));
-        assert_eq!(registry.registered_kinds(), vec![ProviderKind::OpenAiCompatible]);
+        assert_eq!(
+            registry.registered_kinds(),
+            vec![ProviderKind::OpenAiCompatible]
+        );
     }
 }

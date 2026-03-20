@@ -68,12 +68,7 @@ pub struct AffinityCache {
 }
 
 impl AffinityCache {
-    pub async fn put(
-        &self,
-        key: impl Into<String>,
-        value: impl Into<String>,
-        ttl: Duration,
-    ) {
+    pub async fn put(&self, key: impl Into<String>, value: impl Into<String>, ttl: Duration) {
         let expires_at = SystemTime::now()
             .checked_add(ttl)
             .unwrap_or(SystemTime::now());
@@ -155,7 +150,9 @@ mod tests {
     #[tokio::test]
     async fn affinity_cache_expires_entries() {
         let cache = AffinityCache::default();
-        cache.put("user:model", "channel-1", Duration::from_millis(10)).await;
+        cache
+            .put("user:model", "channel-1", Duration::from_millis(10))
+            .await;
         assert_eq!(cache.get("user:model").await.as_deref(), Some("channel-1"));
         tokio::time::sleep(Duration::from_millis(15)).await;
         assert!(cache.get("user:model").await.is_none());

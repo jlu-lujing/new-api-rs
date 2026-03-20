@@ -52,7 +52,9 @@ impl Provider for DomesticProvider {
 
         let response = match request.operation {
             OperationKind::ChatCompletions => chat_completion_response(&request),
-            OperationKind::Responses | OperationKind::ResponsesCompact => responses_response(&request),
+            OperationKind::Responses | OperationKind::ResponsesCompact => {
+                responses_response(&request)
+            }
             OperationKind::Embeddings => embeddings_response(&request),
             OperationKind::ListModels => list_models_response(&request),
             OperationKind::RetrieveModel => retrieve_model_response(&request),
@@ -184,7 +186,8 @@ fn extract_body_text(request: &ProviderRequest) -> Option<String> {
         .ok()
         .flatten()
         .and_then(|value| {
-            value.get("input")
+            value
+                .get("input")
                 .cloned()
                 .or_else(|| value.get("prompt").cloned())
                 .or_else(|| value.get("messages").cloned())
@@ -279,7 +282,10 @@ mod tests {
     async fn invoke_returns_error_for_unsupported_operation() {
         let provider = DomesticProvider::default();
         let request = dummy_request(OperationKind::Messages);
-        let err = provider.invoke(&dummy_context(), request).await.unwrap_err();
+        let err = provider
+            .invoke(&dummy_context(), request)
+            .await
+            .unwrap_err();
         assert!(err.message.contains("domestic provider skeleton"));
     }
 }

@@ -92,15 +92,19 @@ impl UpstreamModelSyncService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_trait::async_trait;
     use crate::ModelStatus;
+    use async_trait::async_trait;
 
     #[derive(Clone, Default)]
     struct MemoryModelRepo;
 
     #[async_trait]
     impl ModelRepository for MemoryModelRepo {
-        async fn list_models(&self, _limit: usize, _offset: usize) -> Result<Vec<ModelMeta>, String> {
+        async fn list_models(
+            &self,
+            _limit: usize,
+            _offset: usize,
+        ) -> Result<Vec<ModelMeta>, String> {
             Ok(vec![
                 ModelMeta {
                     id: 1,
@@ -143,7 +147,11 @@ mod tests {
 
     #[async_trait]
     impl VendorRepository for MemoryVendorRepo {
-        async fn list_vendors(&self, _limit: usize, _offset: usize) -> Result<Vec<VendorMeta>, String> {
+        async fn list_vendors(
+            &self,
+            _limit: usize,
+            _offset: usize,
+        ) -> Result<Vec<VendorMeta>, String> {
             Ok(vec![VendorMeta {
                 id: 1,
                 name: "openai".into(),
@@ -186,7 +194,11 @@ mod tests {
     #[tokio::test]
     async fn vendor_service_loads_vendor() {
         let service = VendorService;
-        let vendor = service.get_vendor(&MemoryVendorRepo, 1).await.unwrap().unwrap();
+        let vendor = service
+            .get_vendor(&MemoryVendorRepo, 1)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(vendor.display_name(), "openai");
     }
 

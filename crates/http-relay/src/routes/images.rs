@@ -1,10 +1,10 @@
-use super::support::execute_stub_json_operation;
+use super::support::execute_json_operation;
 use crate::RelayRouteState;
 use axum::{
+    Json,
     extract::State,
     http::{HeaderMap, Uri},
     response::Response,
-    Json,
 };
 use kernel::StreamMode;
 use provider_core::OperationKind;
@@ -23,7 +23,7 @@ pub async fn generations(
     uri: Uri,
     Json(body): Json<ImageRequest>,
 ) -> Response {
-    execute_stub_json_operation(
+    execute_json_operation(
         &state,
         OperationKind::Images,
         &body.model,

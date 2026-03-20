@@ -1,10 +1,10 @@
-use super::support::execute_stub_json_operation;
+use super::support::execute_json_operation;
 use crate::RelayRouteState;
 use axum::{
+    Json,
     extract::State,
     http::{HeaderMap, Uri},
     response::Response,
-    Json,
 };
 use kernel::StreamMode;
 use provider_core::OperationKind;
@@ -24,7 +24,7 @@ pub async fn transcriptions(
     uri: Uri,
     Json(body): Json<AudioRequest>,
 ) -> Response {
-    execute_stub_json_operation(
+    execute_json_operation(
         &state,
         OperationKind::AudioTranscription,
         body.model.as_deref().unwrap_or("gpt-4o-mini-transcribe"),
@@ -46,7 +46,7 @@ pub async fn speech(
     uri: Uri,
     Json(body): Json<AudioRequest>,
 ) -> Response {
-    execute_stub_json_operation(
+    execute_json_operation(
         &state,
         OperationKind::AudioSpeech,
         body.model.as_deref().unwrap_or("gpt-4o-mini-tts"),

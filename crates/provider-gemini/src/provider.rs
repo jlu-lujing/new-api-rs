@@ -52,7 +52,9 @@ impl Provider for GeminiProvider {
 
         let response = match request.operation {
             OperationKind::ChatCompletions => chat_completion_response(&request),
-            OperationKind::Responses | OperationKind::ResponsesCompact => responses_response(&request),
+            OperationKind::Responses | OperationKind::ResponsesCompact => {
+                responses_response(&request)
+            }
             OperationKind::Embeddings => embeddings_response(&request),
             OperationKind::ListModels => list_models_response(&request),
             OperationKind::RetrieveModel => retrieve_model_response(&request),
@@ -170,7 +172,8 @@ fn extract_body_text(request: &ProviderRequest) -> Option<String> {
         .ok()
         .flatten()
         .and_then(|value| {
-            value.get("input")
+            value
+                .get("input")
                 .cloned()
                 .or_else(|| value.get("contents").cloned())
                 .or_else(|| value.get("prompt").cloned())
@@ -266,7 +269,46 @@ mod tests {
     async fn invoke_returns_error_for_unsupported_operation() {
         let provider = GeminiProvider::default();
         let request = dummy_request(OperationKind::Messages);
-        let err = provider.invoke(&dummy_context(), request).await.unwrap_err();
+        let err = provider
+            .invoke(&dummy_context(), request)
+            .await
+            .unwrap_err();
         assert!(err.message.contains("gemini provider skeleton"));
+    }
+
+    #[tokio::test]
+    async fn chat_completion_uses_contents_from_request_body() {
+        let provider = GeminiProvider::default();
+        let mut request = dummy_request(OperationKind::ChatCompletions);
+        request.body = RequestPayload::Json(
+            json!({
+                "contents": [{"parts": [{"text": "gemini provider text"}]}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert!(json.payload.contains("gemini provider text"));
+    }
+
+    #[tokio::test]
+    async fn embeddings_uses_input_from_request_body() {
+        let provider = GeminiProvider::default();
+        let mut request = dummy_request(OperationKind::Embeddings);
+        request.body = RequestPayload::Json(
+            json!({
+                "input": "embed me"
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert_eq!(json.usage.and_then(|usage| usage.total_tokens), Some(8));
     }
 }

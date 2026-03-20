@@ -133,7 +133,12 @@ fn extract_body_text(request: &ProviderRequest) -> Option<String> {
         .as_json_value()
         .ok()
         .flatten()
-        .and_then(|value| value.get("instructions").cloned().or_else(|| value.get("messages").cloned()))
+        .and_then(|value| {
+            value
+                .get("instructions")
+                .cloned()
+                .or_else(|| value.get("messages").cloned())
+        })
         .and_then(value_to_string)
 }
 
@@ -222,7 +227,28 @@ mod tests {
     async fn invoke_returns_error_for_unsupported_operation() {
         let provider = AnthropicProvider::default();
         let request = dummy_request(OperationKind::Embeddings);
-        let err = provider.invoke(&dummy_context(), request).await.unwrap_err();
+        let err = provider
+            .invoke(&dummy_context(), request)
+            .await
+            .unwrap_err();
         assert!(err.message.contains("anthropic provider skeleton"));
+    }
+
+    #[tokio::test]
+    async fn messages_uses_messages_content_from_request_body() {
+        let provider = AnthropicProvider::default();
+        let mut request = dummy_request(OperationKind::Messages);
+        request.body = RequestPayload::Json(
+            json!({
+                "messages": [{"role": "user", "content": "anthropic provider text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert!(json.payload.contains("anthropic provider text"));
     }
 }

@@ -85,7 +85,9 @@ where
         if request_succeeded {
             BillingFinalizeDecision::Settle(actual_amount.unwrap_or(session.reserved_amount))
         } else {
-            BillingFinalizeDecision::Refund(session.settled_amount.unwrap_or(session.reserved_amount))
+            BillingFinalizeDecision::Refund(
+                session.settled_amount.unwrap_or(session.reserved_amount),
+            )
         }
     }
 }
@@ -190,12 +192,12 @@ where
 
 #[cfg(test)]
 mod tests {
+    use crate::service::BillingFinalizeDecision;
     use crate::{
         BillingLogRepository, BillingPreference, BillingService, BillingServiceDeps,
         BillingSessionState, BillingSource, BillingStartInput, RequestKey, SimpleBillingService,
         TokenQuotaRepository, UserQuotaRepository,
     };
-    use crate::service::BillingFinalizeDecision;
     use async_trait::async_trait;
     use kernel::{AppError, AppResult, TokenId};
 

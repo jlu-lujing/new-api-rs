@@ -1,5 +1,5 @@
-use domain_channel::{RetryState, SelectionPolicy};
 use domain_billing::BillingSource;
+use domain_channel::{RetryState, SelectionPolicy};
 use kernel::{RequestContext, StreamMode};
 use provider_core::{
     OperationKind, ProviderError, ProviderRegistry, ProviderRequest, ProviderResponse,
@@ -176,7 +176,7 @@ mod tests {
         ) -> ProviderResult<ProviderResponse> {
             Ok(ProviderResponse::Json(provider_core::JsonResponse {
                 status: 200,
-            payload: format!("{:?}", request.body),
+                payload: format!("{:?}", request.body),
                 usage: None,
             }))
         }

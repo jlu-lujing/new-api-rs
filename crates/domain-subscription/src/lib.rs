@@ -8,7 +8,7 @@ pub use plan::{PlanStatus, SubscriptionPlan};
 pub use repository::{SubscriptionPlanRepository, SubscriptionRepository};
 pub use reservation::SubscriptionReservation;
 pub use service::{
-    SubscriptionFundingPort, SubscriptionMaintenanceService, SubscriptionMaintenanceServiceDeps,
-    SubscriptionFundingService, SubscriptionService, SubscriptionServiceDeps,
+    SubscriptionFundingPort, SubscriptionFundingService, SubscriptionMaintenanceService,
+    SubscriptionMaintenanceServiceDeps, SubscriptionService, SubscriptionServiceDeps,
 };
 pub use user_subscription::{SubscriptionBillingCycle, SubscriptionState, UserSubscription};

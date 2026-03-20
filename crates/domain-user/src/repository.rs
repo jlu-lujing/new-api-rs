@@ -10,6 +10,8 @@ use crate::{
 pub trait UserRepository: Send + Sync {
     async fn find_username(&self, actor_id: ActorId) -> AppResult<Option<String>>;
     async fn find_session_actor(&self, actor_id: ActorId) -> AppResult<Option<SessionActor>>;
+    async fn find_session_actor_by_username(&self, username: &str)
+    -> AppResult<Option<SessionActor>>;
     async fn find_default_group(&self, actor_id: ActorId) -> AppResult<Option<String>>;
     async fn list_groups(&self, actor_id: ActorId) -> AppResult<Vec<String>>;
 }
@@ -21,10 +23,8 @@ pub trait TokenRepository: Send + Sync {
         &self,
         token_value: &str,
     ) -> AppResult<Option<TokenIdentity>>;
-    async fn find_token_policy_by_value(
-        &self,
-        token_value: &str,
-    ) -> AppResult<Option<TokenPolicy>>;
+    async fn find_token_policy_by_value(&self, token_value: &str)
+    -> AppResult<Option<TokenPolicy>>;
 }
 
 #[async_trait]

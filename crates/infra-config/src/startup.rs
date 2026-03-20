@@ -17,11 +17,31 @@ impl NodeRole {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminQueryBackend {
+    Memory,
+    File,
+    SqlStub,
+}
+
+impl AdminQueryBackend {
+    fn from_env(value: &str) -> Result<Self, ConfigError> {
+        match value.to_lowercase().as_str() {
+            "memory" => Ok(AdminQueryBackend::Memory),
+            "file" => Ok(AdminQueryBackend::File),
+            "sql-stub" => Ok(AdminQueryBackend::SqlStub),
+            other => Err(ConfigError::InvalidAdminQueryBackend(other.to_string())),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StartupConfig {
     pub host: String,
     pub port: u16,
     pub node_role: NodeRole,
+    pub admin_query_backend: AdminQueryBackend,
+    pub admin_query_store_path: Option<String>,
     pub primary_dsn: String,
     pub log_dsn: Option<String>,
     pub sqlite_path: String,
@@ -34,6 +54,7 @@ pub struct StartupConfig {
 pub enum ConfigError {
     InvalidPort(String, std::num::ParseIntError),
     InvalidNodeRole(String),
+    InvalidAdminQueryBackend(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -43,6 +64,9 @@ impl fmt::Display for ConfigError {
                 write!(f, "invalid PORT value {value:?}: {err}")
             }
             ConfigError::InvalidNodeRole(value) => write!(f, "invalid NODE_TYPE value {value:?}"),
+            ConfigError::InvalidAdminQueryBackend(value) => {
+                write!(f, "invalid ADMIN_QUERY_BACKEND value {value:?}")
+            }
         }
     }
 }
@@ -63,10 +87,7 @@ impl StartupConfig {
             .get("STARTUP_HOST")
             .cloned()
             .unwrap_or_else(|| "0.0.0.0".into());
-        let raw_port = vars
-            .get("PORT")
-            .cloned()
-            .unwrap_or_else(|| "3000".into());
+        let raw_port = vars.get("PORT").cloned().unwrap_or_else(|| "3000".into());
         let port = raw_port
             .parse::<u16>()
             .map_err(|err| ConfigError::InvalidPort(raw_port.clone(), err))?;
@@ -74,10 +95,15 @@ impl StartupConfig {
             Some(value) => NodeRole::from_env(value)?,
             None => NodeRole::Master,
         };
+        let admin_query_backend = match vars.get("ADMIN_QUERY_BACKEND") {
+            Some(value) => AdminQueryBackend::from_env(value)?,
+            None => AdminQueryBackend::File,
+        };
         let primary_dsn = vars
             .get("SQL_DSN")
             .cloned()
             .unwrap_or_else(|| "sqlite://new-api.db".into());
+        let admin_query_store_path = vars.get("ADMIN_QUERY_STORE_PATH").cloned();
         let log_dsn = vars.get("LOG_SQL_DSN").cloned();
         let sqlite_path = vars
             .get("SQLITE_PATH")
@@ -94,6 +120,8 @@ impl StartupConfig {
             host,
             port,
             node_role,
+            admin_query_backend,
+            admin_query_store_path,
             primary_dsn,
             log_dsn,
             sqlite_path,
@@ -114,6 +142,8 @@ impl Default for StartupConfig {
             host: "0.0.0.0".into(),
             port: 3000,
             node_role: NodeRole::Master,
+            admin_query_backend: AdminQueryBackend::File,
+            admin_query_store_path: None,
             primary_dsn: "sqlite://new-api.db".into(),
             log_dsn: None,
             sqlite_path: "data/new-api.db".into(),
@@ -137,12 +167,14 @@ mod tests {
                 "PORT",
                 "NODE_TYPE",
                 "SQL_DSN",
+                "ADMIN_QUERY_STORE_PATH",
                 "LOG_SQL_DSN",
                 "SQLITE_PATH",
                 "REDIS_CONN_STRING",
                 "FRONTEND_BASE_URL",
                 "DEBUG",
                 "STARTUP_HOST",
+                "ADMIN_QUERY_BACKEND",
             ] {
                 std::env::remove_var(key);
             }
@@ -157,6 +189,8 @@ mod tests {
         assert_eq!(config.port, 3000);
         assert_eq!(config.host, "0.0.0.0");
         assert_eq!(config.node_role, NodeRole::Master);
+        assert_eq!(config.admin_query_backend, AdminQueryBackend::File);
+        assert!(config.admin_query_store_path.is_none());
         assert!(config.log_dsn.is_none());
         assert_eq!(config.sqlite_path, "data/new-api.db");
         clear_env();
@@ -187,15 +221,47 @@ mod tests {
     }
 
     #[test]
+    fn parses_admin_query_backend() {
+        let config = StartupConfig::from_env([
+            ("ADMIN_QUERY_BACKEND".to_string(), "memory".to_string()),
+        ])
+        .unwrap();
+        assert_eq!(config.admin_query_backend, AdminQueryBackend::Memory);
+
+        let config = StartupConfig::from_env([(
+            "ADMIN_QUERY_BACKEND".to_string(),
+            "sql-stub".to_string(),
+        )])
+        .unwrap();
+        assert_eq!(config.admin_query_backend, AdminQueryBackend::SqlStub);
+    }
+
+    #[test]
     fn from_env_builds_startup_config_without_process_env() {
         let config = StartupConfig::from_env([
             ("PORT".to_string(), "8080".to_string()),
             ("NODE_TYPE".to_string(), "master".to_string()),
-            ("FRONTEND_BASE_URL".to_string(), "https://frontend.invalid".to_string()),
+            ("ADMIN_QUERY_BACKEND".to_string(), "file".to_string()),
+            (
+                "ADMIN_QUERY_STORE_PATH".to_string(),
+                "/tmp/admin-query-store.json".to_string(),
+            ),
+            (
+                "FRONTEND_BASE_URL".to_string(),
+                "https://frontend.invalid".to_string(),
+            ),
         ])
         .unwrap();
         assert_eq!(config.port, 8080);
         assert_eq!(config.bind_addr(), "0.0.0.0:8080");
-        assert_eq!(config.frontend_base_url.as_deref(), Some("https://frontend.invalid"));
+        assert_eq!(config.admin_query_backend, AdminQueryBackend::File);
+        assert_eq!(
+            config.admin_query_store_path.as_deref(),
+            Some("/tmp/admin-query-store.json")
+        );
+        assert_eq!(
+            config.frontend_base_url.as_deref(),
+            Some("https://frontend.invalid")
+        );
     }
 }

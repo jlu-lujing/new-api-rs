@@ -7,7 +7,12 @@ use axum::{
 use domain_user::{AuthzContext, AuthzService, Role, SessionActor};
 
 pub(crate) fn session_from_headers(headers: &HeaderMap) -> Option<SessionActor> {
-    let actor_id = headers.get("x-user-id")?.to_str().ok()?.parse::<i64>().ok()?;
+    let actor_id = headers
+        .get("x-user-id")?
+        .to_str()
+        .ok()?
+        .parse::<i64>()
+        .ok()?;
     let username = headers.get("x-user-name")?.to_str().ok()?.to_string();
     let role = headers.get("x-user-role")?.to_str().ok()?.to_string();
     Some(SessionActor {

@@ -1,6 +1,6 @@
 mod routes;
-use axum::Router;
 use async_trait::async_trait;
+use axum::Router;
 use domain_billing::{BillingLogRepository, TokenQuotaRepository, UserQuotaRepository};
 use domain_channel::{ChannelRepository, ChannelSelectionService, ChannelSnapshot};
 use domain_relay::RelayService;
@@ -179,7 +179,10 @@ pub struct CacheBackedChannelRepository {
 
 impl CacheBackedChannelRepository {
     pub fn new(inner: Arc<dyn ChannelRepository>, snapshot_cache: StringCache) -> Self {
-        Self { inner, snapshot_cache }
+        Self {
+            inner,
+            snapshot_cache,
+        }
     }
 
     fn all_channels_key() -> &'static str {
@@ -261,7 +264,10 @@ impl RelayAuthStore {
             policies.insert(token.to_string(), TokenPolicy::default());
         }
 
-        TokenSnapshot { identities, policies }
+        TokenSnapshot {
+            identities,
+            policies,
+        }
     }
 }
 
@@ -424,11 +430,13 @@ impl CacheBackedTokenRepository {
 }
 
 fn serialize_cached<T: serde::Serialize>(value: &T) -> AppResult<String> {
-    serde_json::to_string(value).map_err(|err| kernel::AppError::Internal(format!("cache encode failed: {err}")))
+    serde_json::to_string(value)
+        .map_err(|err| kernel::AppError::Internal(format!("cache encode failed: {err}")))
 }
 
 fn deserialize_cached<T: DeserializeOwned>(value: &str) -> AppResult<T> {
-    serde_json::from_str(value).map_err(|err| kernel::AppError::Internal(format!("cache decode failed: {err}")))
+    serde_json::from_str(value)
+        .map_err(|err| kernel::AppError::Internal(format!("cache decode failed: {err}")))
 }
 
 #[async_trait]
@@ -700,7 +708,10 @@ impl RelayChannelHealthPort for RelayChannelHealthStore {
     }
 
     async fn is_unhealthy(&self, channel_id: i64) -> bool {
-        self.unhealthy_channels.read().await.contains_key(&channel_id)
+        self.unhealthy_channels
+            .read()
+            .await
+            .contains_key(&channel_id)
     }
 
     async fn snapshot(&self) -> HashMap<i64, String> {
@@ -925,18 +936,20 @@ mod tests {
         let second_policy = repo.find_token_policy_by_value("sk-test").await.unwrap();
 
         assert_eq!(
-            first_identity.as_ref().and_then(|identity| identity.token_name.as_deref()),
+            first_identity
+                .as_ref()
+                .and_then(|identity| identity.token_name.as_deref()),
             Some("sk-test")
         );
         assert_eq!(
-            second_identity.as_ref().and_then(|identity| identity.token_name.as_deref()),
+            second_identity
+                .as_ref()
+                .and_then(|identity| identity.token_name.as_deref()),
             Some("sk-test")
         );
         assert!(first_policy.is_some());
         assert_eq!(
-            first_policy
-                .as_ref()
-                .map(|policy| policy.cross_group_retry),
+            first_policy.as_ref().map(|policy| policy.cross_group_retry),
             Some(false)
         );
         assert_eq!(
@@ -970,12 +983,18 @@ mod tests {
         let repo = StubChannelRepository;
         let channels = repo.list_by_model("claude-3").await.unwrap();
         assert_eq!(channels.len(), 3);
-        assert!(channels.iter().all(|snapshot| snapshot.models.iter().any(|model| model == "claude-3")));
+        assert!(
+            channels
+                .iter()
+                .all(|snapshot| snapshot.models.iter().any(|model| model == "claude-3"))
+        );
     }
 
     #[tokio::test]
     async fn refreshable_channel_snapshot_repository_replaces_snapshots() {
-        let repo = RefreshableChannelSnapshotRepository::new(StubChannelRepository::channels_for_model("gpt-4.1"));
+        let repo = RefreshableChannelSnapshotRepository::new(
+            StubChannelRepository::channels_for_model("gpt-4.1"),
+        );
         assert_eq!(repo.list_by_model("gpt-4.1").await.unwrap().len(), 3);
 
         repo.replace_snapshots(StubChannelRepository::channels_for_model("claude-3"))
@@ -992,9 +1011,11 @@ mod tests {
         let repo = RefreshableChannelSnapshotRepository::new(Vec::new());
         let channels = repo.list_by_model("gpt-realtime").await.unwrap();
         assert_eq!(channels.len(), 3);
-        assert!(channels
-            .iter()
-            .all(|snapshot| snapshot.models.iter().any(|model| model == "gpt-realtime")));
+        assert!(
+            channels
+                .iter()
+                .all(|snapshot| snapshot.models.iter().any(|model| model == "gpt-realtime"))
+        );
     }
 
     #[tokio::test]
@@ -1010,9 +1031,11 @@ mod tests {
 
         assert_eq!(refreshed.len(), 3);
         assert_eq!(stored.len(), 3);
-        assert!(stored
-            .iter()
-            .all(|snapshot| snapshot.models.iter().any(|model| model == "claude-3")));
+        assert!(
+            stored
+                .iter()
+                .all(|snapshot| snapshot.models.iter().any(|model| model == "claude-3"))
+        );
     }
 
     #[tokio::test]

@@ -1,3 +1,6 @@
+use crate::AdminState;
+use crate::admin_service::AdminReadService;
+use axum::extract::State;
 use axum::Json;
 use serde::Serialize;
 
@@ -6,10 +9,10 @@ use super::common::ApiEnvelope;
 #[derive(Debug, Serialize)]
 pub(crate) struct LogItem {
     id: i64,
-    model: &'static str,
-    user: &'static str,
+    model: String,
+    user: String,
     quota: i64,
-    status: &'static str,
+    status: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -20,27 +23,30 @@ pub(crate) struct LogListData {
     page_size: usize,
 }
 
-pub async fn list_logs() -> Json<ApiEnvelope<LogListData>> {
-    let items = vec![
-        LogItem {
-            id: 1,
-            model: "gpt-4.1",
-            user: "root",
-            quota: 42,
-            status: "success",
-        },
-        LogItem {
-            id: 2,
-            model: "claude-3-7-sonnet",
-            user: "root",
-            quota: 18,
-            status: "success",
-        },
-    ];
+pub async fn list_logs(State(state): State<AdminState>) -> Json<ApiEnvelope<LogListData>> {
+    let items = AdminReadService
+        .list_log_views(&state)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(LogItem::from)
+        .collect::<Vec<_>>();
     Json(ApiEnvelope::ok(LogListData {
         total: items.len(),
         items,
         page: 0,
         page_size: 20,
     }))
+}
+
+impl From<crate::admin_service::AdminLogView> for LogItem {
+    fn from(value: crate::admin_service::AdminLogView) -> Self {
+        Self {
+            id: value.id,
+            model: value.model,
+            user: value.user,
+            quota: value.quota,
+            status: value.status,
+        }
+    }
 }

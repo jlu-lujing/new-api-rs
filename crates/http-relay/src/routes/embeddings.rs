@@ -1,40 +1,33 @@
-use super::support::execute_stub_json_operation;
+use super::support::{execute_json_operation, invalid_request_response, model_from_json_body};
 use crate::RelayRouteState;
 use axum::{
-    extract::State,
-    response::Response,
-    http::{HeaderMap, Uri},
     Json,
+    extract::State,
+    http::{HeaderMap, Uri},
+    response::Response,
 };
-use kernel::StreamMode;
 use provider_core::OperationKind;
-use serde::Deserialize;
 use serde_json::Value;
-
-#[derive(Debug, Deserialize)]
-pub struct EmbeddingsRequest {
-    pub model: String,
-    pub input: Value,
-}
 
 pub async fn create_embedding(
     State(state): State<RelayRouteState>,
     headers: HeaderMap,
     uri: Uri,
-    Json(body): Json<EmbeddingsRequest>,
+    Json(body): Json<Value>,
 ) -> Response {
-    execute_stub_json_operation(
+    let model = match model_from_json_body(&body, "model") {
+        Ok(model) => model,
+        Err(message) => return invalid_request_response(&state, "/v1/embeddings", &message),
+    };
+    execute_json_operation(
         &state,
         OperationKind::Embeddings,
-        &body.model,
-        StreamMode::None,
+        model,
+        kernel::StreamMode::None,
         "/v1/embeddings",
         &headers,
         &uri,
-        &serde_json::json!({
-            "model": body.model,
-            "input": body.input
-        }),
+        &body,
     )
     .await
 }
@@ -46,10 +39,11 @@ mod tests {
         body::Body,
         http::{Request, StatusCode},
     };
+    use serde_json::Value;
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn create_embedding_returns_openai_style_shape() {
+    async fn create_embedding_passes_input_payload_to_provider() {
         let app = crate::router_with_state(support::test_state());
         let request = Request::builder()
             .method("POST")
@@ -59,7 +53,7 @@ mod tests {
             .body(Body::from(
                 serde_json::json!({
                     "model": "text-embedding-3-large",
-                    "input": "hello"
+                    "input": "embed me"
                 })
                 .to_string(),
             ))
@@ -67,5 +61,12 @@ mod tests {
 
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert!(payload["data"][0]["embedding"].is_array());
+        let first = payload["data"][0]["embedding"][0].as_f64().unwrap();
+        assert!(first > 0.79 && first < 0.81);
     }
 }
