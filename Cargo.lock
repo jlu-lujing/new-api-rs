@@ -443,7 +443,9 @@ name = "new-api-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
+ "domain-billing",
  "domain-channel",
  "domain-relay",
  "http-admin",

@@ -278,6 +278,7 @@ mod tests {
             Ok(Some(TokenPolicy {
                 cross_group_retry: true,
                 model_limits: vec!["gpt-4.1".into()],
+                allowed_ips: Vec::new(),
             }))
         }
 

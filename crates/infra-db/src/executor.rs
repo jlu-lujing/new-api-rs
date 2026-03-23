@@ -35,7 +35,9 @@ impl<'a> DbExecutor<'a> {
     pub fn query_rows(&self, name: &str) -> Result<Vec<Value>, String> {
         match self {
             Self::Pool(pool) => pool.query_rows(name),
-            Self::Transaction(_) => Err(format!("query rows not available in transaction for {name}")),
+            Self::Transaction(_) => Err(format!(
+                "query rows not available in transaction for {name}"
+            )),
             Self::TransactionPool { pool, .. } => pool.query_rows(name),
         }
     }
@@ -43,7 +45,9 @@ impl<'a> DbExecutor<'a> {
     pub fn query_rows_as<T: DeserializeOwned>(&self, name: &str) -> Result<Vec<T>, String> {
         match self {
             Self::Pool(pool) => pool.query_rows_as(name),
-            Self::Transaction(_) => Err(format!("query rows not available in transaction for {name}")),
+            Self::Transaction(_) => Err(format!(
+                "query rows not available in transaction for {name}"
+            )),
             Self::TransactionPool { pool, .. } => pool.query_rows_as(name),
         }
     }
@@ -63,7 +67,10 @@ impl<'a> DbExecutor<'a> {
     {
         match self {
             Self::Pool(pool) => pool.mutate_rows_as_for(key, f),
-            Self::Transaction(_) => Err(format!("row mutation not available in transaction for {}", key.as_str())),
+            Self::Transaction(_) => Err(format!(
+                "row mutation not available in transaction for {}",
+                key.as_str()
+            )),
             Self::TransactionPool { pool, .. } => pool.mutate_rows_as_for(key, f),
         }
     }

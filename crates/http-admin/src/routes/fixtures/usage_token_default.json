@@ -1,0 +1,7 @@
+{
+  "object": "credit_summary",
+  "total_granted": 5000,
+  "total_used": 0,
+  "total_available": 5000,
+  "expires_at": 0
+}

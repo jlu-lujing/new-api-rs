@@ -1,0 +1,51 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "enable_online_topup": true,
+    "enable_stripe_topup": true,
+    "enable_creem_topup": false,
+    "enable_waffo_topup": false,
+    "min_topup": 10,
+    "stripe_min_topup": 1,
+    "waffo_min_topup": 1,
+    "supported_methods": [
+      "stripe",
+      "epay",
+      "codex"
+    ],
+    "amount_options": [
+      10,
+      20,
+      50,
+      100,
+      300,
+      500
+    ],
+    "discount": {
+      "100": 0.95,
+      "300": 0.9,
+      "500": 0.85
+    },
+    "pay_methods": [
+      {
+        "name": "Stripe",
+        "type": "stripe",
+        "color": "rgba(var(--semi-purple-5), 1)",
+        "min_topup": 1
+      },
+      {
+        "name": "Epay",
+        "type": "epay",
+        "color": "rgba(var(--semi-blue-5), 1)",
+        "min_topup": 10
+      },
+      {
+        "name": "Codex",
+        "type": "codex",
+        "color": "rgba(var(--semi-green-5), 1)",
+        "min_topup": 10
+      }
+    ]
+  }
+}

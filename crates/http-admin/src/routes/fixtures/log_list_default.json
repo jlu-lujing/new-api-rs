@@ -1,0 +1,59 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 1,
+        "user_id": 1000,
+        "created_at": 1710000000,
+        "type": 2,
+        "content": "chat completion success",
+        "model": "gpt-4.1",
+        "user": "root",
+        "token_name": "default-token",
+        "model_name": "gpt-4.1",
+        "quota": 42,
+        "prompt_tokens": 21,
+        "completion_tokens": 21,
+        "use_time": 3,
+        "is_stream": false,
+        "channel_id": 1,
+        "channel_name": "OpenAI Primary",
+        "token_id": 1,
+        "group": "default",
+        "request_id": "req-log-1",
+        "ip": "127.0.0.1",
+        "other": "{\"source\":\"seed\"}",
+        "status": "success"
+      },
+      {
+        "id": 2,
+        "user_id": 1000,
+        "created_at": 1710000100,
+        "type": 2,
+        "content": "fallback consume",
+        "model": "claude-3-7-sonnet",
+        "user": "root",
+        "token_name": "fallback-token",
+        "model_name": "claude-3-7-sonnet",
+        "quota": 18,
+        "prompt_tokens": 10,
+        "completion_tokens": 8,
+        "use_time": 2,
+        "is_stream": true,
+        "channel_id": 2,
+        "channel_name": "Claude Fallback",
+        "token_id": 2,
+        "group": "fallback",
+        "request_id": "req-log-2",
+        "ip": "10.0.0.2",
+        "other": "{\"source\":\"seed-fallback\"}",
+        "status": "success"
+      }
+    ],
+    "page": 0,
+    "total": 2,
+    "page_size": 20
+  }
+}

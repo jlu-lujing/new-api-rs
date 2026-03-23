@@ -147,6 +147,10 @@ fn provider_error_from(err: serde_json::Error) -> ProviderError {
     ProviderError {
         http_status: Some(400),
         provider_code: Some("invalid_payload".to_string()),
+        provider_type: None,
+        provider_param: None,
+        provider_request_id: None,
+        upstream_error: None,
         message: format!("json serialization failed: {err}"),
         retry_class: kernel::RetryClass::SameChannel,
         should_mark_channel_unhealthy: false,
@@ -178,6 +182,7 @@ mod tests {
                 status: 200,
                 payload: format!("{:?}", request.body),
                 usage: None,
+                provider_request_id: None,
             }))
         }
     }
@@ -256,6 +261,7 @@ mod tests {
                     total_tokens: Some(42),
                     ..provider_core::UsageSummary::default()
                 }),
+                provider_request_id: None,
             }),
             Some(100),
             Some(BillingSource::Wallet),

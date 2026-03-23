@@ -1,0 +1,16 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "id": 1,
+    "user_id": 1000,
+    "key": "redeem-seed-1",
+    "status": 1,
+    "name": "starter-pack",
+    "quota": 100,
+    "created_time": 1710000000,
+    "redeemed_time": 0,
+    "used_user_id": 0,
+    "expired_time": 0
+  }
+}

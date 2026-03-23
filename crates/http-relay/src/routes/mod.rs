@@ -1,6 +1,7 @@
 mod audio;
 mod chat;
 mod completions;
+mod debug;
 mod embeddings;
 mod gemini;
 mod health;
@@ -21,6 +22,7 @@ use axum::{
 pub fn router(state: RelayRouteState) -> Router {
     Router::new()
         .route("/v1/healthz", get(health::healthz))
+        .route("/internal/debug/billing", get(debug::billing_debug))
         .route("/v1/models", get(models::list_models))
         .route("/v1/models/:model", get(models::get_model))
         .route("/v1/chat/completions", post(chat::chat_completions))

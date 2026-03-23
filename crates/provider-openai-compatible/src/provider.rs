@@ -16,11 +16,39 @@ pub struct OpenAiCompatibleProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patches::OpenAiVendorPatch;
     use kernel::{RequestContext, RequestId, RequestMeta, RetryClass, RouteTag, StreamMode};
     use provider_core::{
         OperationKind, ProviderRequest, RequestPayload, ResolvedChannel, ResolvedModel,
     };
     use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn sse_event_json(payload: &str, event_name: &str) -> Value {
+        for block in payload.split("\n\n") {
+            let mut event = None;
+            let mut data = None;
+            for line in block.lines() {
+                if let Some(value) = line.strip_prefix("event: ") {
+                    event = Some(value);
+                } else if let Some(value) = line.strip_prefix("data: ") {
+                    data = Some(value);
+                }
+            }
+            if event == Some(event_name) {
+                if let Some(data) = data {
+                    return serde_json::from_str(data).unwrap();
+                }
+            }
+        }
+        panic!("event not found: {event_name}");
+    }
+
+    fn sse_has_done(payload: &str) -> bool {
+        payload
+            .split("\n\n")
+            .any(|block| block.lines().any(|line| line.trim() == "data: [DONE]"))
+    }
 
     fn dummy_request(operation: OperationKind) -> ProviderRequest {
         ProviderRequest {
@@ -54,6 +82,27 @@ mod tests {
             client_ip: None,
             language: None,
         })
+    }
+
+    struct TestPatch;
+
+    impl OpenAiVendorPatch for TestPatch {
+        fn name(&self) -> &'static str {
+            "test"
+        }
+
+        fn rewrite_request(&self, request: &mut ProviderRequest) {
+            if request.model.requested.contains("status-404") {
+                return;
+            }
+            request.model.requested = "gpt-4.1-patched".into();
+            request.model.upstream = "gpt-4.1-patched-upstream".into();
+        }
+
+        fn rewrite_error(&self, error: &mut ProviderError) {
+            error.provider_code = Some("patched_error".into());
+            error.provider_type = Some("patched_type".into());
+        }
     }
 
     #[tokio::test]
@@ -90,6 +139,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_models_returns_openai_model_list() {
+        let provider = OpenAiCompatibleProvider::default();
+        let request = dummy_request(OperationKind::ListModels);
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert_eq!(json.provider_request_id.as_deref(), Some("oai_ok_list_1"));
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["object"], "list");
+        assert_eq!(payload["data"][0]["object"], "model");
+        assert_eq!(payload["data"][0]["id"], "gpt-4.1");
+        assert_eq!(payload["data"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[tokio::test]
+    async fn retrieve_model_returns_openai_owned_metadata() {
+        let provider = OpenAiCompatibleProvider::default();
+        let request = dummy_request(OperationKind::RetrieveModel);
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert_eq!(json.provider_request_id.as_deref(), Some("oai_ok_retrieve_1"));
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["id"], "gpt-4.1");
+        assert_eq!(payload["object"], "model");
+        assert_eq!(payload["root"], "gpt-4.1");
+        assert_eq!(payload["owned_by"], "openai");
+        assert_eq!(
+            payload["metadata"]["provider_kind"],
+            "OpenAiCompatible"
+        );
+    }
+
+    #[tokio::test]
+    async fn simulated_status_error_preserves_openai_error_envelope() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::RetrieveModel);
+        request.model.requested = "gpt-4.1-status-404".into();
+        request.model.upstream = "gpt-4.1-status-404".into();
+
+        let err = provider
+            .invoke(&dummy_context(), request)
+            .await
+            .unwrap_err();
+        assert_eq!(err.http_status, Some(404));
+        assert_eq!(err.provider_code.as_deref(), Some("model_not_found"));
+        assert_eq!(err.provider_type.as_deref(), Some("invalid_request_error"));
+        assert_eq!(err.provider_param.as_deref(), Some("model"));
+        assert_eq!(err.provider_request_id.as_deref(), Some("oai_req_404"));
+        let upstream = err.upstream_error.as_ref().unwrap();
+        assert_eq!(upstream["request_id"], "oai_req_404");
+        assert_eq!(upstream["error"]["type"], "invalid_request_error");
+        assert_eq!(upstream["error"]["code"], "model_not_found");
+        assert_eq!(upstream["error"]["param"], "model");
+    }
+
+    #[tokio::test]
     async fn invoke_returns_error_for_unknown_operation() {
         let provider = OpenAiCompatibleProvider::default();
         let request = dummy_request(OperationKind::Moderation);
@@ -97,7 +207,7 @@ mod tests {
             .invoke(&dummy_context(), request)
             .await
             .unwrap_err();
-        assert!(err.message.contains("openai-compatible provider skeleton"));
+        assert_eq!(err.message, "openai-compatible provider skeleton");
     }
 
     #[tokio::test]
@@ -115,7 +225,70 @@ mod tests {
         let ProviderResponse::Json(json) = response else {
             panic!("expected json response");
         };
-        assert!(json.payload.contains("provider chat text"));
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["object"], "chat.completion");
+        assert_eq!(payload["model"], "gpt-4.1");
+        assert_eq!(payload["choices"][0]["message"]["role"], "assistant");
+        assert_eq!(
+            payload["choices"][0]["message"]["content"][0]["type"],
+            "output_text"
+        );
+        assert_eq!(
+            payload["choices"][0]["message"]["content"][0]["text"],
+            "stub chat completion for provider chat text"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_completion_returns_stream_for_sse_mode() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::ChatCompletions);
+        request.options.stream_mode = StreamMode::Sse;
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "messages": [{"role": "user", "content": "provider chat text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Stream(stream) = response else {
+            panic!("expected stream response");
+        };
+        assert_eq!(stream.content_type, "text/event-stream");
+        assert_eq!(stream.provider_request_id.as_deref(), Some("oai_ok_chat_1"));
+        let body = stream.body.as_deref().unwrap_or_default();
+        let message = sse_event_json(body, "message");
+        assert_eq!(message["delta"], "stub chat completion for provider chat text");
+        assert!(sse_has_done(body));
+        assert!(stream.completed);
+    }
+
+    #[tokio::test]
+    async fn chat_completion_interrupted_stream_returns_error_event() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::ChatCompletions);
+        request.options.stream_mode = StreamMode::Sse;
+        request.model.requested = "gpt-4.1-stream-interrupted".into();
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "messages": [{"role": "user", "content": "provider chat text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Stream(stream) = response else {
+            panic!("expected stream response");
+        };
+        assert!(!stream.completed);
+        assert_eq!(stream.finish_reason.as_deref(), Some("error"));
+        let body = stream.body.as_deref().unwrap_or_default();
+        let message = sse_event_json(body, "message");
+        assert_eq!(message["delta"], "stub chat completion for provider chat text");
+        let error = sse_event_json(body, "error");
+        assert_eq!(error["message"], "upstream stream interrupted");
+        assert!(!sse_has_done(body));
     }
 
     #[tokio::test]
@@ -133,7 +306,66 @@ mod tests {
         let ProviderResponse::Json(json) = response else {
             panic!("expected json response");
         };
-        assert!(json.payload.contains("provider response text"));
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["object"], "response");
+        assert_eq!(payload["status"], "completed");
+        assert_eq!(payload["model"], "gpt-4.1");
+        assert_eq!(payload["output"][0]["type"], "message");
+        assert_eq!(payload["output"][0]["content"][0]["type"], "output_text");
+        assert_eq!(payload["output"][0]["content"][0]["text"], "provider response text");
+        assert!(payload["usage"]["total_tokens"].as_u64().unwrap_or_default() > 0);
+    }
+
+    #[tokio::test]
+    async fn responses_returns_stream_for_sse_mode() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::Responses);
+        request.options.stream_mode = StreamMode::Sse;
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "input": [{"role": "user", "content": "provider response text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Stream(stream) = response else {
+            panic!("expected stream response");
+        };
+        assert_eq!(stream.content_type, "text/event-stream");
+        assert_eq!(stream.provider_request_id.as_deref(), Some("oai_ok_responses_1"));
+        let body = stream.body.as_deref().unwrap_or_default();
+        let delta = sse_event_json(body, "response.output_text.delta");
+        assert_eq!(delta["delta"], "provider response text");
+        assert!(sse_has_done(body));
+        assert!(stream.completed);
+    }
+
+    #[tokio::test]
+    async fn responses_interrupted_stream_returns_error_event() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::Responses);
+        request.options.stream_mode = StreamMode::Sse;
+        request.model.requested = "gpt-4.1-stream-interrupted".into();
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "input": [{"role": "user", "content": "provider response text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Stream(stream) = response else {
+            panic!("expected stream response");
+        };
+        assert!(!stream.completed);
+        assert_eq!(stream.finish_reason.as_deref(), Some("error"));
+        let body = stream.body.as_deref().unwrap_or_default();
+        let delta = sse_event_json(body, "response.output_text.delta");
+        assert_eq!(delta["delta"], "provider response text");
+        let error = sse_event_json(body, "error");
+        assert_eq!(error["message"], "upstream stream interrupted");
+        assert!(!sse_has_done(body));
     }
 
     #[tokio::test]
@@ -170,12 +402,143 @@ mod tests {
             panic!("expected json response");
         };
         let payload: Value = serde_json::from_str(&json.payload).unwrap();
-        assert!(
-            payload["choices"][0]["text"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("provider prompt text")
+        assert_eq!(payload["object"], "text_completion");
+        assert_eq!(payload["model"], "gpt-4.1");
+        assert_eq!(payload["choices"][0]["finish_reason"], "stop");
+        assert_eq!(payload["choices"][0]["text"], "legacy completion for provider prompt text");
+        assert!(payload["usage"]["total_tokens"].as_u64().unwrap_or_default() > 0);
+    }
+
+    #[tokio::test]
+    async fn legacy_completion_returns_stream_for_sse_mode() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::LegacyCompletions);
+        request.options.stream_mode = StreamMode::Sse;
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "prompt": "provider prompt text"
+            })
+            .to_string(),
         );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Stream(stream) = response else {
+            panic!("expected stream response");
+        };
+        assert_eq!(stream.content_type, "text/event-stream");
+        assert_eq!(stream.provider_request_id.as_deref(), Some("oai_ok_completion_1"));
+        let body = stream.body.as_deref().unwrap_or_default();
+        let completion = sse_event_json(body, "completion");
+        assert_eq!(completion["text"], "legacy completion for provider prompt text");
+        assert!(sse_has_done(body));
+        assert!(stream.completed);
+    }
+
+    #[tokio::test]
+    async fn legacy_completion_interrupted_stream_returns_error_event() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::LegacyCompletions);
+        request.options.stream_mode = StreamMode::Sse;
+        request.model.requested = "gpt-4.1-stream-interrupted".into();
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "prompt": "provider prompt text"
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Stream(stream) = response else {
+            panic!("expected stream response");
+        };
+        assert!(!stream.completed);
+        assert_eq!(stream.finish_reason.as_deref(), Some("error"));
+        let body = stream.body.as_deref().unwrap_or_default();
+        let completion = sse_event_json(body, "completion");
+        assert_eq!(completion["text"], "legacy completion for provider prompt text");
+        let error = sse_event_json(body, "error");
+        assert_eq!(error["message"], "upstream stream interrupted");
+        assert!(!sse_has_done(body));
+    }
+
+    #[tokio::test]
+    async fn unknown_usage_stream_suppresses_usage_summary() {
+        let provider = OpenAiCompatibleProvider::default();
+
+        let mut chat = dummy_request(OperationKind::ChatCompletions);
+        chat.options.stream_mode = StreamMode::Sse;
+        chat.model.requested = "gpt-4.1-stream-interrupted-unknown-usage".into();
+        let response = provider.invoke(&dummy_context(), chat).await.unwrap();
+        let ProviderResponse::Stream(chat_stream) = response else {
+            panic!("expected stream response");
+        };
+        assert!(chat_stream.usage.is_none());
+
+        let mut responses = dummy_request(OperationKind::Responses);
+        responses.options.stream_mode = StreamMode::Sse;
+        responses.model.requested = "gpt-4.1-stream-interrupted-unknown-usage".into();
+        let response = provider.invoke(&dummy_context(), responses).await.unwrap();
+        let ProviderResponse::Stream(responses_stream) = response else {
+            panic!("expected stream response");
+        };
+        assert!(responses_stream.usage.is_none());
+
+        let mut completions = dummy_request(OperationKind::LegacyCompletions);
+        completions.options.stream_mode = StreamMode::Sse;
+        completions.model.requested = "gpt-4.1-stream-interrupted-unknown-usage".into();
+        let response = provider
+            .invoke(&dummy_context(), completions)
+            .await
+            .unwrap();
+        let ProviderResponse::Stream(completion_stream) = response else {
+            panic!("expected stream response");
+        };
+        assert!(completion_stream.usage.is_none());
+    }
+
+    #[tokio::test]
+    async fn realtime_returns_websocket_target_and_request_id() {
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::Realtime);
+        request.model = ResolvedModel {
+            requested: "gpt-realtime".into(),
+            upstream: "gpt-realtime".into(),
+        };
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let ProviderResponse::Realtime(realtime) = response else {
+            panic!("expected realtime response");
+        };
+        assert_eq!(realtime.protocol, "websocket");
+        assert_eq!(realtime.target, "wss://realtime.invalid/gpt-realtime");
+        assert_eq!(realtime.session_id.as_deref(), Some("rt-gpt-realtime"));
+        assert_eq!(realtime.provider_request_id.as_deref(), Some("oai_ok_realtime_1"));
+    }
+
+    #[tokio::test]
+    async fn vendor_patch_rewrites_request_and_error() {
+        let provider = OpenAiCompatibleProvider::new().with_patch(Arc::new(TestPatch));
+
+        let response = provider
+            .invoke(&dummy_context(), dummy_request(OperationKind::RetrieveModel))
+            .await
+            .unwrap();
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["id"], "gpt-4.1-patched-upstream");
+        assert_eq!(payload["root"], "gpt-4.1-patched");
+
+        let mut error_request = dummy_request(OperationKind::RetrieveModel);
+        error_request.model.requested = "gpt-4.1-status-404".into();
+        error_request.model.upstream = "gpt-4.1-status-404".into();
+        let err = provider
+            .invoke(&dummy_context(), error_request)
+            .await
+            .unwrap_err();
+        assert_eq!(err.provider_code.as_deref(), Some("patched_error"));
+        assert_eq!(err.provider_type.as_deref(), Some("patched_type"));
     }
 }
 
@@ -228,6 +591,13 @@ impl Provider for OpenAiCompatibleProvider {
             return Err(error);
         }
 
+        if let Some(mut error) = simulated_status_error(&request) {
+            for patch in &self.patches {
+                patch.rewrite_error(&mut error);
+            }
+            return Err(error);
+        }
+
         let response = match request.operation {
             OperationKind::ListModels => list_models_response(&request),
             OperationKind::RetrieveModel => retrieve_model_response(&request),
@@ -239,7 +609,14 @@ impl Provider for OpenAiCompatibleProvider {
                 }
                 chat_completion_response(&request)
             }
-            OperationKind::LegacyCompletions => legacy_completion_response(&request),
+            OperationKind::LegacyCompletions => {
+                if matches!(request.options.stream_mode, kernel::StreamMode::Sse) {
+                    return Ok(ProviderResponse::Stream(legacy_completion_stream_response(
+                        &request,
+                    )));
+                }
+                legacy_completion_response(&request)
+            }
             OperationKind::Responses | OperationKind::ResponsesCompact => {
                 if matches!(request.options.stream_mode, kernel::StreamMode::Sse) {
                     return Ok(ProviderResponse::Stream(responses_stream_response(
@@ -261,6 +638,7 @@ impl Provider for OpenAiCompatibleProvider {
                         protocol: "websocket".into(),
                         target: format!("wss://realtime.invalid/{}", request.model.upstream),
                         session_id: Some(format!("rt-{}", request.model.upstream)),
+                        provider_request_id: Some(provider_success_request_id(&request)),
                     },
                 ));
             }
@@ -286,16 +664,113 @@ fn should_fail_primary(request: &ProviderRequest) -> bool {
         ) || request.model.requested.contains("retry-fail-primary"))
 }
 
+fn simulated_status_error(request: &ProviderRequest) -> Option<ProviderError> {
+    let model = request.model.requested.as_str();
+    if model.contains("status-401") {
+        return Some(
+            ProviderError::authentication_error(
+                "invalid_api_key",
+                "simulated upstream unauthorized",
+            )
+            .with_provider_type("invalid_request_error")
+            .with_provider_param("api_key")
+            .with_provider_request_id("oai_req_401")
+            .with_upstream_error(json!({
+                "error": {
+                    "message": "simulated upstream unauthorized",
+                    "type": "invalid_request_error",
+                    "param": "api_key",
+                    "code": "invalid_api_key"
+                },
+                "request_id": "oai_req_401"
+            })),
+        );
+    }
+    if model.contains("status-403") {
+        return Some(
+            ProviderError::permission_error("permission_denied", "simulated upstream forbidden")
+                .with_provider_type("permission_error")
+                .with_provider_param("organization")
+                .with_provider_request_id("oai_req_403")
+                .with_upstream_error(json!({
+                    "error": {
+                        "message": "simulated upstream forbidden",
+                        "type": "permission_error",
+                        "param": "organization",
+                        "code": "permission_denied"
+                    },
+                    "request_id": "oai_req_403"
+                })),
+        );
+    }
+    if model.contains("status-404") {
+        return Some(
+            ProviderError::not_found("model_not_found", "simulated upstream not found")
+                .with_provider_type("invalid_request_error")
+                .with_provider_param("model")
+                .with_provider_request_id("oai_req_404")
+                .with_upstream_error(json!({
+                    "error": {
+                        "message": "simulated upstream not found",
+                        "type": "invalid_request_error",
+                        "param": "model",
+                        "code": "model_not_found"
+                    },
+                    "request_id": "oai_req_404"
+                })),
+        );
+    }
+    if model.contains("status-429") {
+        return Some(
+            ProviderError::rate_limited("rate_limit_exceeded", "simulated upstream rate limit")
+                .with_provider_type("insufficient_quota")
+                .with_provider_request_id("oai_req_429")
+                .with_upstream_error(json!({
+                    "error": {
+                        "message": "simulated upstream rate limit",
+                        "type": "insufficient_quota",
+                        "param": null,
+                        "code": "rate_limit_exceeded"
+                    },
+                    "request_id": "oai_req_429"
+                })),
+        );
+    }
+    if model.contains("status-529") {
+        return Some(
+            ProviderError::upstream_status(529, "overloaded", "simulated upstream overload")
+                .with_provider_type("server_error")
+                .with_provider_request_id("oai_req_529")
+                .with_upstream_error(json!({
+                    "error": {
+                        "message": "simulated upstream overload",
+                        "type": "server_error",
+                        "param": null,
+                        "code": "overloaded"
+                    },
+                    "request_id": "oai_req_529"
+                })),
+        );
+    }
+    None
+}
+
 fn list_models_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     let requested = request.model.requested.clone();
     let upstream = request.model.upstream.clone();
+    let data = if requested == upstream {
+        vec![json!({"id": requested, "object": "model"})]
+    } else {
+        vec![
+            json!({"id": requested, "object": "model"}),
+            json!({"id": upstream, "object": "model"}),
+        ]
+    };
     json_response(
+        request,
         json!({
             "object": "list",
-            "data": [
-                {"id": requested, "object": "model"},
-                {"id": upstream, "object": "model"}
-            ]
+            "data": data
         }),
         Some(UsageSummary::default()),
     )
@@ -303,6 +778,7 @@ fn list_models_response(request: &ProviderRequest) -> provider_core::JsonRespons
 
 fn retrieve_model_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     json_response(
+        request,
         json!({
             "id": request.model.upstream,
             "object": "model",
@@ -321,7 +797,7 @@ fn chat_completion_response(request: &ProviderRequest) -> provider_core::JsonRes
     let prompt = extract_body_text(request).unwrap_or_else(|| "stub reply".to_string());
     let text = format!("stub chat completion for {}", prompt);
     let payload = chat_completion_payload(&request.model.upstream, &channel_label(request), &text);
-    json_response(payload, Some(usage_for_text(&text)))
+    json_response(request, payload, Some(usage_for_text(&text)))
 }
 
 fn chat_completion_stream_response(request: &ProviderRequest) -> StreamResponse {
@@ -348,6 +824,7 @@ fn chat_completion_stream_response(request: &ProviderRequest) -> StreamResponse 
         }),
         completed: !interrupted,
         finish_reason: Some(if interrupted { "error" } else { "stop" }.into()),
+        provider_request_id: Some(provider_success_request_id(request)),
     }
 }
 
@@ -355,6 +832,7 @@ fn legacy_completion_response(request: &ProviderRequest) -> provider_core::JsonR
     let prompt = extract_body_field(request, "prompt").unwrap_or_else(|| "stub".to_string());
     let text = format!("legacy completion for {}", prompt);
     json_response(
+        request,
         json!({
             "id": format!("cmpl-{}", request.model.upstream),
             "object": "text_completion",
@@ -370,10 +848,38 @@ fn legacy_completion_response(request: &ProviderRequest) -> provider_core::JsonR
     )
 }
 
+fn legacy_completion_stream_response(request: &ProviderRequest) -> StreamResponse {
+    let prompt = extract_body_field(request, "prompt").unwrap_or_else(|| "stub".to_string());
+    let text = format!("legacy completion for {}", prompt);
+    let interrupted = request.model.requested.contains("stream-interrupted");
+    StreamResponse {
+        content_type: "text/event-stream".into(),
+        usage: if request.model.requested.contains("unknown-usage") {
+            None
+        } else {
+            Some(usage_for_prompt_and_text(&prompt, &text))
+        },
+        body: Some(if interrupted {
+            format!(
+                "event: completion\ndata: {{\"text\":\"{}\"}}\n\nevent: error\ndata: {{\"message\":\"upstream stream interrupted\"}}\n\n",
+                text
+            )
+        } else {
+            format!(
+                "event: completion\ndata: {{\"text\":\"{}\"}}\n\ndata: [DONE]\n\n",
+                text
+            )
+        }),
+        completed: !interrupted,
+        finish_reason: Some(if interrupted { "error" } else { "stop" }.into()),
+        provider_request_id: Some(provider_success_request_id(request)),
+    }
+}
+
 fn responses_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     let summary = extract_body_text(request).unwrap_or_else(|| "stub response".to_string());
     let payload = responses_payload(&request.model.upstream, &channel_label(request), &summary);
-    json_response(payload, Some(usage_for_text(&summary)))
+    json_response(request, payload, Some(usage_for_text(&summary)))
 }
 
 fn responses_stream_response(request: &ProviderRequest) -> StreamResponse {
@@ -399,6 +905,7 @@ fn responses_stream_response(request: &ProviderRequest) -> StreamResponse {
         }),
         completed: !interrupted,
         finish_reason: Some(if interrupted { "error" } else { "stop" }.into()),
+        provider_request_id: Some(provider_success_request_id(request)),
     }
 }
 
@@ -411,6 +918,7 @@ fn embeddings_response(request: &ProviderRequest) -> provider_core::JsonResponse
     ];
     let payload = embeddings_payload(&request.model.upstream, &vector);
     json_response(
+        request,
         payload,
         Some(UsageSummary {
             prompt_tokens: Some(input.len() as u64),
@@ -422,6 +930,7 @@ fn embeddings_response(request: &ProviderRequest) -> provider_core::JsonResponse
 
 fn images_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     json_response(
+        request,
         json!({
             "created": 1,
             "data": [{
@@ -435,6 +944,7 @@ fn images_response(request: &ProviderRequest) -> provider_core::JsonResponse {
 fn audio_transcription_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     let text = extract_body_text(request).unwrap_or_else(|| "audio transcription".to_string());
     json_response(
+        request,
         json!({
             "text": format!("transcribed: {}", text),
             "language": "en"
@@ -446,6 +956,7 @@ fn audio_transcription_response(request: &ProviderRequest) -> provider_core::Jso
 fn audio_speech_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     let text = extract_body_text(request).unwrap_or_else(|| "audio speech".to_string());
     json_response(
+        request,
         json!({
             "object": "audio.speech",
             "format": "mp3",
@@ -458,6 +969,7 @@ fn audio_speech_response(request: &ProviderRequest) -> provider_core::JsonRespon
 
 fn rerank_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     json_response(
+        request,
         json!({
             "results": [{
                 "index": 0,
@@ -469,11 +981,44 @@ fn rerank_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     )
 }
 
-fn json_response(payload: Value, usage: Option<UsageSummary>) -> provider_core::JsonResponse {
+fn json_response(
+    request: &ProviderRequest,
+    payload: Value,
+    usage: Option<UsageSummary>,
+) -> provider_core::JsonResponse {
     provider_core::JsonResponse {
         status: 200,
         payload: payload.to_string(),
         usage,
+        provider_request_id: Some(provider_success_request_id(request)),
+    }
+}
+
+fn provider_success_request_id(request: &ProviderRequest) -> String {
+    format!(
+        "oai_ok_{}_{}",
+        operation_suffix(request.operation),
+        request.channel.channel_id
+    )
+}
+
+fn operation_suffix(operation: OperationKind) -> &'static str {
+    match operation {
+        OperationKind::ListModels => "list",
+        OperationKind::RetrieveModel => "retrieve",
+        OperationKind::ChatCompletions => "chat",
+        OperationKind::LegacyCompletions => "completion",
+        OperationKind::Responses | OperationKind::ResponsesCompact => "responses",
+        OperationKind::Embeddings => "embeddings",
+        OperationKind::Images => "images",
+        OperationKind::AudioTranscription | OperationKind::AudioTranslation => "audio_text",
+        OperationKind::AudioSpeech => "speech",
+        OperationKind::Rerank => "rerank",
+        OperationKind::Moderation => "moderation",
+        OperationKind::Messages => "messages",
+        OperationKind::Realtime => "realtime",
+        OperationKind::AsyncTaskSubmit => "task_submit",
+        OperationKind::AsyncTaskFetch => "task_fetch",
     }
 }
 

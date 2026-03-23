@@ -4,6 +4,10 @@
 
 `new-api-rust` is designed as a layered Rust workspace for a unified AI gateway backend. The core architectural idea is to keep business rules independent from HTTP, infrastructure, and vendor implementations.
 
+The project is now intended to stand on its own as the primary Rust codebase. The original Go
+backend is treated as a reference implementation for behavior parity and migration guidance, not as
+the runtime root of this repository.
+
 The intended request path is:
 
 1. an external client calls a relay endpoint
@@ -216,6 +220,30 @@ Final composition layer:
 The current startup flow explicitly selects the admin query backend from startup config and builds
 admin state from either a `memory`, `file`, or `sql-stub` DB seam.
 
+## Reference Boundary
+
+This repository should now be understood as:
+
+- Rust workspace root: `new-api-rs`
+- Go reference source: `reference/new-api-go`
+
+That means the Go codebase is no longer the project root and should not define the structure of the
+Rust workspace. Instead:
+
+- Rust crates define the production architecture
+- Go packages act as reference material for feature parity and migration validation
+- module correspondence is a capability mapping, not a one-to-one file translation
+
+In practice, a single Go package often maps onto multiple Rust layers:
+
+- HTTP route surface
+- domain contract
+- repository seam
+- infrastructure implementation
+- final application wiring
+
+This separation is intentional and should be preserved.
+
 ## Dependency Direction
 
 The intended dependency direction is:
@@ -230,6 +258,29 @@ The intended dependency direction is:
 8. `apps/server`
 
 In practice some infra crates can be developed earlier, but domain code should remain independent from HTTP and app wiring.
+
+## Current Execution Priority
+
+Although the dependency direction above remains correct, the repository is now past the earliest
+bootstrap phase. As a result, execution priority should be based on replacement risk and feature
+parity, not only on dependency depth.
+
+Current priority order is:
+
+1. `http-admin`
+2. `domain-subscription`
+3. `domain-billing`
+4. `infra-db`
+5. `http-relay`
+6. `domain-relay`
+7. `domain-channel`
+8. `integration-codex`
+9. `domain-task`
+10. `apps/server`
+
+These areas now drive the highest-value work because they determine whether the Rust backend can
+replace the Go backend for real operator workflows, quota consistency, subscription lifecycle, and
+background orchestration.
 
 ## Current State
 

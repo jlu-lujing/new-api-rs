@@ -1,0 +1,16 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "groups": {
+      "default": {
+        "ratio": 1.0,
+        "desc": "default"
+      },
+      "fallback": {
+        "ratio": 1.0,
+        "desc": "fallback"
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": [
+    "default",
+    "fallback"
+  ]
+}

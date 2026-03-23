@@ -1,0 +1,16 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 1,
+        "name": "openai",
+        "description": "OpenAI"
+      }
+    ],
+    "total": 1,
+    "page": 0,
+    "page_size": 1
+  }
+}

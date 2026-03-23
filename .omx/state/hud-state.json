@@ -1,0 +1,5 @@
+{
+  "last_turn_at": "2026-03-23T22:52:31.760Z",
+  "turn_count": 4,
+  "last_agent_output": "`omx team` 默认会给 worker 开独立 `git worktree`，所以要求 leader 工作区先干净。你现在被拦住，是因为当前仓库有未提交修改。\n\n报错里已经列出了脏文件：\n- `"
+}

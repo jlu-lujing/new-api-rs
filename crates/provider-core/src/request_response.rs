@@ -82,6 +82,7 @@ pub struct JsonResponse {
     pub status: u16,
     pub payload: String,
     pub usage: Option<UsageSummary>,
+    pub provider_request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +92,7 @@ pub struct StreamResponse {
     pub body: Option<String>,
     pub completed: bool,
     pub finish_reason: Option<String>,
+    pub provider_request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +106,7 @@ pub struct RealtimeResponse {
     pub protocol: String,
     pub target: String,
     pub session_id: Option<String>,
+    pub provider_request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +160,7 @@ mod tests {
                 total_tokens: Some(10),
                 ..UsageSummary::default()
             }),
+            provider_request_id: Some("req_test".into()),
         });
         assert_eq!(response.kind(), "json");
         assert_eq!(response.usage().unwrap().total_tokens, Some(10));

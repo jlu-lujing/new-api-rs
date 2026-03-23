@@ -1,0 +1,22 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 1,
+        "name": "gpt-4.1",
+        "vendor": "openai",
+        "status": "enabled"
+      }
+    ],
+    "total": 1,
+    "page": 0,
+    "page_size": 1,
+    "vendor_counts": {
+      "anthropic": 1,
+      "google": 1,
+      "openai": 1
+    }
+  }
+}

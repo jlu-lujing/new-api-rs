@@ -1,0 +1,18 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "id": 1,
+    "user_id": 1000,
+    "username": "root",
+    "plan_id": 1,
+    "plan_name": "basic",
+    "money": 9.99,
+    "status": "success",
+    "payment_method": "stripe",
+    "trade_no": "sub-1",
+    "create_time": 1710000000,
+    "complete_time": 1710000060,
+    "provider_payload": "{\"provider\":\"seed\"}"
+  }
+}

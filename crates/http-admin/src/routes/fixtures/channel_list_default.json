@@ -1,0 +1,85 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 1,
+        "type": 0,
+        "name": "openai-primary",
+        "key": "sk-channel-openai",
+        "openai_organization": "org-openai-main",
+        "test_model": "gpt-4.1",
+        "group": "default",
+        "status": "enabled",
+        "models": [
+          "gpt-4.1",
+          "gpt-4o"
+        ],
+        "weight": 100,
+        "priority": 10,
+        "created_time": 1710000000,
+        "base_url": "https://api.openai.example",
+        "balance": 12.5,
+        "balance_updated_time": 1710000400,
+        "used_quota": 512,
+        "test_time": 1710000450,
+        "response_time": 1200,
+        "auto_ban": 1,
+        "model_mapping": "{\"gpt-4o\":\"gpt-4o-2024-08-06\"}",
+        "status_code_mapping": "{\"429\":503}",
+        "other_info": "{\"region\":\"us-east-1\"}",
+        "setting": "{\"proxy\":\"direct\"}",
+        "settings": "{\"allow_service_tier\":true}",
+        "channel_info": {},
+        "param_override": "{\"temperature\":0.2}",
+        "header_override": "{\"x-env\":\"prod\"}",
+        "remark": "primary production channel",
+        "tag": "primary"
+      },
+      {
+        "id": 2,
+        "type": 1,
+        "name": "anthropic-fallback",
+        "key": "sk-channel-anthropic",
+        "openai_organization": "",
+        "test_model": "claude-3-7-sonnet",
+        "group": "fallback",
+        "status": "enabled",
+        "models": [
+          "claude-3-7-sonnet"
+        ],
+        "weight": 80,
+        "priority": 5,
+        "created_time": 1710000200,
+        "base_url": "https://api.anthropic.example",
+        "balance": 0.0,
+        "balance_updated_time": 1710000500,
+        "used_quota": 128,
+        "test_time": 1710000550,
+        "response_time": 900,
+        "auto_ban": 1,
+        "model_mapping": "{}",
+        "status_code_mapping": "{\"529\":503}",
+        "other_info": "{\"region\":\"fallback\"}",
+        "setting": "{\"proxy\":\"fallback\"}",
+        "settings": "{\"claude_beta_query\":false}",
+        "channel_info": {
+          "is_multi_key": true,
+          "multi_key_mode": "random"
+        },
+        "param_override": "{}",
+        "header_override": "{\"x-env\":\"fallback\"}",
+        "remark": "fallback channel",
+        "tag": "fallback"
+      }
+    ],
+    "page": 0,
+    "total": 2,
+    "page_size": 20,
+    "type_counts": {
+      "0": 1,
+      "1": 1
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 2,
+        "user_id": 1000,
+        "created_at": 1710000100,
+        "type": 2,
+        "content": "fallback consume",
+        "model": "claude-3-7-sonnet",
+        "user": "root",
+        "token_name": "fallback-token",
+        "model_name": "claude-3-7-sonnet",
+        "quota": 18,
+        "prompt_tokens": 10,
+        "completion_tokens": 8,
+        "use_time": 2,
+        "is_stream": true,
+        "channel_id": 2,
+        "channel_name": "Claude Fallback",
+        "token_id": 2,
+        "group": "fallback",
+        "request_id": "req-log-2",
+        "ip": "10.0.0.2",
+        "other": "{\"source\":\"seed-fallback\"}",
+        "status": "success"
+      }
+    ],
+    "page": 0,
+    "total": 1,
+    "page_size": 1
+  }
+}

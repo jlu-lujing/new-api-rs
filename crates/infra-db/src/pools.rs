@@ -1,4 +1,6 @@
-use crate::{DatabaseDialect, FileQueryStore, InMemoryQueryStore, QueryBackend, SqlStubQueryBackend};
+use crate::{
+    DatabaseDialect, FileQueryStore, InMemoryQueryStore, QueryBackend, SqlStubQueryBackend,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -84,10 +86,7 @@ impl DbPools {
         self
     }
 
-    pub fn with_sql_stub_query_backend(
-        mut self,
-        seed_rows: HashMap<String, Vec<Value>>,
-    ) -> Self {
+    pub fn with_sql_stub_query_backend(mut self, seed_rows: HashMap<String, Vec<Value>>) -> Self {
         self.query_backend = Arc::new(SqlStubQueryBackend::new(seed_rows));
         self
     }
@@ -168,10 +167,8 @@ mod tests {
 
     #[test]
     fn file_backend_reports_file_metadata() {
-        let path = std::env::temp_dir().join(format!(
-            "new-api-rs-db-pools-{}.json",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("new-api-rs-db-pools-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let pools = DbPools::default().with_file_query_store(
             &path,

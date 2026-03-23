@@ -1,0 +1,73 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 1000,
+        "username": "root",
+        "display_name": "Root",
+        "role": 100,
+        "status": 1,
+        "email": "root@example.com",
+        "github_id": "gh_root_1",
+        "discord_id": "discord_root_1",
+        "oidc_id": "oidc_root_1",
+        "wechat_id": "wechat_root_1",
+        "telegram_id": "telegram_root_1",
+        "group": "default",
+        "groups": [
+          "default",
+          "fallback"
+        ],
+        "quota": 5000,
+        "used_quota": 2048,
+        "request_count": 88,
+        "aff_code": "AFFROOT",
+        "aff_count": 3,
+        "aff_quota": 120,
+        "aff_history_quota": 360,
+        "inviter_id": 0,
+        "remark": "platform owner",
+        "stripe_customer": "cus_root_001",
+        "linux_do_id": "linuxdo_root_1",
+        "billing_preference": "subscription_first",
+        "setting": "{\"theme\":\"dark\",\"language\":\"zh-CN\",\"notifications\":false}"
+      },
+      {
+        "id": 1,
+        "username": "admin",
+        "display_name": "Admin",
+        "role": 50,
+        "status": 1,
+        "email": "admin@example.com",
+        "github_id": "gh_admin_1",
+        "discord_id": "discord_admin_1",
+        "oidc_id": "oidc_admin_1",
+        "wechat_id": "wechat_admin_1",
+        "telegram_id": "telegram_admin_1",
+        "group": "default",
+        "groups": [
+          "default",
+          "fallback"
+        ],
+        "quota": 1000,
+        "used_quota": 256,
+        "request_count": 12,
+        "aff_code": "AFFADM1",
+        "aff_count": 1,
+        "aff_quota": 40,
+        "aff_history_quota": 80,
+        "inviter_id": 1000,
+        "remark": "finance owner",
+        "stripe_customer": "cus_admin_001",
+        "linux_do_id": "linuxdo_admin_1",
+        "billing_preference": "wallet_first",
+        "setting": "{\"theme\":\"light\",\"language\":\"en\",\"notifications\":true}"
+      }
+    ],
+    "page": 0,
+    "total": 2,
+    "page_size": 20
+  }
+}

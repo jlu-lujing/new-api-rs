@@ -40,9 +40,26 @@ impl AdminLogRepository for DbBackedLogRepository {
         let id = rows.iter().map(|row| row.id).max().unwrap_or_default() + 1;
         let record = AdminLogRecord {
             id,
+            user_id: 0,
+            created_at: 0,
+            log_type: 3,
+            content: String::new(),
             model,
             user,
+            token_name: String::new(),
+            model_name: String::new(),
             quota,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            use_time: 0,
+            is_stream: false,
+            channel_id: 0,
+            channel_name: String::new(),
+            token_id: 0,
+            group: String::new(),
+            request_id: String::new(),
+            ip: String::new(),
+            other: String::new(),
             status,
         };
         rows.push(record.clone());

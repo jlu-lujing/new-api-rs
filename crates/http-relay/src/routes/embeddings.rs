@@ -61,12 +61,32 @@ mod tests {
 
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers().get("x-relay-route").unwrap(), "/v1/embeddings");
+        assert_eq!(
+            response.headers().get("x-provider-kind").unwrap(),
+            "openai_compatible"
+        );
+        assert_eq!(response.headers().get("x-newapi-operation").unwrap(), "embeddings");
+        assert_eq!(
+            response.headers().get("x-newapi-model-requested").unwrap(),
+            "text-embedding-3-large"
+        );
+        assert_eq!(
+            response.headers().get("x-newapi-model-upstream").unwrap(),
+            "text-embedding-3-large"
+        );
+        assert!(response.headers().get("x-provider-request-id").is_some());
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
         let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["object"], "list");
+        assert_eq!(payload["model"], "text-embedding-3-large");
+        assert_eq!(payload["data"][0]["object"], "embedding");
         assert!(payload["data"][0]["embedding"].is_array());
         let first = payload["data"][0]["embedding"][0].as_f64().unwrap();
         assert!(first > 0.79 && first < 0.81);
+        assert_eq!(payload["usage"]["prompt_tokens"].as_u64(), Some(3));
+        assert_eq!(payload["usage"]["total_tokens"].as_u64(), Some(3));
     }
 }
