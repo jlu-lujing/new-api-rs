@@ -1,4 +1,5 @@
 /target
 /reference/new-api-go/
 /.vscode/
+.omx/
 .DS_Store
