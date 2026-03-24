@@ -1,4 +1,5 @@
 /target
 /reference/new-api/
 /.vscode/
+.omx/
 .DS_Store

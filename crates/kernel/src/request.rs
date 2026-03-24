@@ -52,9 +52,14 @@ pub struct SelectedChannelContext {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BillingContext {
+    pub preference: Option<String>,
+    pub preference_source: Option<String>,
     pub funding_source: Option<String>,
+    pub request_key: Option<String>,
     pub reserved_amount: Option<i64>,
     pub settled_amount: Option<i64>,
+    pub state: Option<String>,
+    pub terminal: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

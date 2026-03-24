@@ -176,6 +176,7 @@ fn json_response(payload: Value, usage: Option<UsageSummary>) -> provider_core::
         status: 200,
         payload: payload.to_string(),
         usage,
+        provider_request_id: None,
     }
 }
 

@@ -1,0 +1,97 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "total": 2,
+    "counts_by_status": {
+      "reserved": 1,
+      "settled": 1
+    },
+    "amounts_by_status": {
+      "reserved": 5,
+      "settled": 6
+    },
+    "counts_by_user": {
+      "root": 2
+    },
+    "counts_by_plan": {
+      "basic": 2
+    },
+    "amounts_by_user": {
+      "root": 11
+    },
+    "amounts_by_plan": {
+      "basic": 11
+    },
+    "counts_by_created_day": {
+      "1709942400": 2
+    },
+    "amounts_by_created_day": {
+      "1709942400": 11
+    },
+    "status_counts_by_created_day": {
+      "1709942400": {
+        "reserved": 1,
+        "settled": 1
+      }
+    },
+    "status_amounts_by_created_day": {
+      "1709942400": {
+        "reserved": 5,
+        "settled": 6
+      }
+    },
+    "counts_by_finalized_day": {
+      "1709942400": 1
+    },
+    "amounts_by_finalized_day": {
+      "1709942400": 6
+    },
+    "status_counts_by_finalized_day": {
+      "1709942400": {
+        "settled": 1
+      }
+    },
+    "status_amounts_by_finalized_day": {
+      "1709942400": {
+        "settled": 6
+      }
+    },
+    "counts_by_anomaly": {
+      "stale_reserved": 1
+    },
+    "amounts_by_anomaly": {
+      "stale_reserved": 5
+    },
+    "anomalous_total": 1,
+    "top_users": [
+      {
+        "key": "root",
+        "count": 2,
+        "amount": 11
+      }
+    ],
+    "top_plans": [
+      {
+        "key": "basic",
+        "count": 2,
+        "amount": 11
+      }
+    ],
+    "timeline": [
+      {
+        "bucket": "1709942400",
+        "created_count": 2,
+        "created_amount": 11,
+        "finalized_count": 1,
+        "finalized_amount": 6
+      }
+    ],
+    "total_amount": 11,
+    "settled_amount_total": 6,
+    "oldest_created_time": 1710000000,
+    "newest_created_time": 1710003600,
+    "oldest_finalized_time": 1710007200,
+    "newest_finalized_time": 1710007200
+  }
+}

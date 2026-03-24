@@ -185,7 +185,22 @@ mod tests {
             Ok(vec![SubscriptionPlan {
                 id: 1,
                 name: "basic".into(),
+                subtitle: "Starter plan".into(),
                 quota_amount: 100,
+                price_amount: 9.99,
+                currency: "USD".into(),
+                duration_unit: "month".into(),
+                duration_value: 1,
+                custom_seconds: 0,
+                sort_order: 100,
+                stripe_price_id: String::new(),
+                creem_product_id: String::new(),
+                max_purchase_per_user: 1,
+                upgrade_group: "default".into(),
+                quota_reset_period: "monthly".into(),
+                quota_reset_custom_seconds: 0,
+                created_at: 0,
+                updated_at: 0,
                 status: crate::PlanStatus::Active,
             }])
         }
@@ -194,7 +209,22 @@ mod tests {
             Ok(Some(SubscriptionPlan {
                 id: plan_id,
                 name: "basic".into(),
+                subtitle: "Starter plan".into(),
                 quota_amount: 100,
+                price_amount: 9.99,
+                currency: "USD".into(),
+                duration_unit: "month".into(),
+                duration_value: 1,
+                custom_seconds: 0,
+                sort_order: 100,
+                stripe_price_id: String::new(),
+                creem_product_id: String::new(),
+                max_purchase_per_user: 1,
+                upgrade_group: "default".into(),
+                quota_reset_period: "monthly".into(),
+                quota_reset_custom_seconds: 0,
+                created_at: 0,
+                updated_at: 0,
                 status: crate::PlanStatus::Active,
             }))
         }
@@ -203,7 +233,22 @@ mod tests {
             Ok(Some(SubscriptionPlan {
                 id: 1,
                 name: name.into(),
+                subtitle: "Starter plan".into(),
                 quota_amount: 100,
+                price_amount: 9.99,
+                currency: "USD".into(),
+                duration_unit: "month".into(),
+                duration_value: 1,
+                custom_seconds: 0,
+                sort_order: 100,
+                stripe_price_id: String::new(),
+                creem_product_id: String::new(),
+                max_purchase_per_user: 1,
+                upgrade_group: "default".into(),
+                quota_reset_period: "monthly".into(),
+                quota_reset_custom_seconds: 0,
+                created_at: 0,
+                updated_at: 0,
                 status: crate::PlanStatus::Active,
             }))
         }
@@ -221,6 +266,13 @@ mod tests {
                 plan_id: 1,
                 state: crate::SubscriptionState::Active,
                 cycle: crate::SubscriptionBillingCycle::Monthly,
+                source: "admin_bind".into(),
+                amount_total: 100,
+                amount_used: 0,
+                start_time: 0,
+                end_time: None,
+                last_reset_time: 0,
+                next_reset_time: None,
             }))
         }
 

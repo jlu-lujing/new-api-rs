@@ -1,19 +1,29 @@
 mod routes;
 use async_trait::async_trait;
 use axum::Router;
-use domain_billing::{BillingLogRepository, TokenQuotaRepository, UserQuotaRepository};
+use domain_billing::{
+    BillingLogRepository, SubscriptionFundingRepository, TokenQuotaRepository, UserQuotaRepository,
+};
 use domain_channel::{ChannelRepository, ChannelSelectionService, ChannelSnapshot};
 use domain_relay::RelayService;
-use infra_db::{DbPools, QueryKey};
 use domain_user::{TokenIdentity, TokenPolicy, TokenRepository};
 use infra_cache::StringCache;
+use infra_db::{DbPools, QueryKey};
 use infra_observability::{ObservabilityComponents, RequestIdGenerator};
-use kernel::{ActorId, AppResult, ChannelId, TokenId};
+use kernel::{ActorId, AppResult, BillingContext, ChannelId, TokenId};
 use provider_core::ProviderRegistry;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+
+#[async_trait]
+pub trait UserBillingPreferencePort: Send + Sync {
+    async fn billing_preference_for_user(
+        &self,
+        actor_id: ActorId,
+    ) -> AppResult<Option<domain_billing::BillingPreference>>;
+}
 
 #[derive(Clone, Default)]
 pub struct RelayAuthStore {
@@ -45,6 +55,7 @@ impl StubChannelRepository {
                 weight: 100,
                 base_url: Some("https://primary.invalid".into()),
                 credentials: vec![],
+                credential: None,
             },
             ChannelSnapshot {
                 channel_id: 2,
@@ -55,6 +66,7 @@ impl StubChannelRepository {
                 weight: 80,
                 base_url: Some("https://default.invalid".into()),
                 credentials: vec![],
+                credential: None,
             },
             ChannelSnapshot {
                 channel_id: 3,
@@ -65,6 +77,7 @@ impl StubChannelRepository {
                 weight: 50,
                 base_url: Some("https://fallback.invalid".into()),
                 credentials: vec![],
+                credential: None,
             },
         ]
     }
@@ -133,6 +146,11 @@ impl DbChannelSnapshotLoader {
     }
 
     fn to_snapshot(row: RelayAdminChannelRow) -> ChannelSnapshot {
+        let credentials = if row.credentials.is_empty() {
+            row.credential.clone().into_iter().collect()
+        } else {
+            row.credentials
+        };
         ChannelSnapshot {
             channel_id: row.id,
             name: row.name,
@@ -141,11 +159,8 @@ impl DbChannelSnapshotLoader {
             priority: row.priority,
             weight: row.weight,
             base_url: row.base_url,
-            credentials: if row.credentials.is_empty() {
-                row.credential.into_iter().collect()
-            } else {
-                row.credentials
-            },
+            credentials: credentials.clone(),
+            credential: credentials.first().cloned().or(row.credential),
         }
     }
 }
@@ -412,6 +427,7 @@ impl DbTokenSnapshotLoader {
                 TokenPolicy {
                     cross_group_retry: row.group == "fallback",
                     model_limits: Vec::new(),
+                    allowed_ips: Vec::new(),
                 },
             );
         }
@@ -648,6 +664,21 @@ pub struct RelayBillingStore {
     pub user_quotas: Arc<RwLock<HashMap<ActorId, i64>>>,
     pub token_quotas: Arc<RwLock<HashMap<TokenId, i64>>>,
     pub billing_events: Arc<RwLock<Vec<String>>>,
+    pub request_snapshots: Arc<RwLock<HashMap<String, RelayRequestBillingSnapshot>>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RelayRequestBillingSnapshot {
+    pub actor_id: Option<ActorId>,
+    pub token_id: Option<TokenId>,
+    pub actor_quota: Option<i64>,
+    pub token_quota: Option<i64>,
+    pub channel_id: Option<ChannelId>,
+    pub channel_name: Option<String>,
+    pub attempt_count: Option<usize>,
+    pub status_code: Option<u16>,
+    pub last_error: Option<String>,
+    pub billing: BillingContext,
 }
 
 impl RelayBillingStore {
@@ -662,6 +693,7 @@ impl RelayBillingStore {
             user_quotas: Arc::new(RwLock::new(user_quotas)),
             token_quotas: Arc::new(RwLock::new(token_quotas)),
             billing_events: Arc::new(RwLock::new(Vec::new())),
+            request_snapshots: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -675,6 +707,24 @@ impl RelayBillingStore {
 
     pub async fn current_token_quota_value(&self, token_id: TokenId) -> i64 {
         *self.token_quotas.read().await.get(&token_id).unwrap_or(&0)
+    }
+
+    pub async fn store_request_snapshot(&self, snapshot: RelayRequestBillingSnapshot) {
+        let Some(request_key) = snapshot.billing.request_key.clone() else {
+            return;
+        };
+        self.request_snapshots
+            .write()
+            .await
+            .insert(request_key, snapshot);
+    }
+
+    pub async fn request_snapshot(&self, request_key: &str) -> Option<RelayRequestBillingSnapshot> {
+        self.request_snapshots
+            .read()
+            .await
+            .get(request_key)
+            .cloned()
     }
 }
 
@@ -702,6 +752,8 @@ pub trait RelayBillingPort: Send + Sync {
     async fn snapshot_billing_events(&self) -> Vec<String>;
     async fn current_user_quota_value(&self, actor_id: ActorId) -> i64;
     async fn current_token_quota_value(&self, token_id: TokenId) -> i64;
+    async fn store_request_snapshot(&self, snapshot: RelayRequestBillingSnapshot);
+    async fn request_snapshot(&self, request_key: &str) -> Option<RelayRequestBillingSnapshot>;
 }
 
 #[async_trait]
@@ -772,6 +824,14 @@ impl RelayBillingPort for RelayBillingStore {
 
     async fn current_token_quota_value(&self, token_id: TokenId) -> i64 {
         self.current_token_quota_value(token_id).await
+    }
+
+    async fn store_request_snapshot(&self, snapshot: RelayRequestBillingSnapshot) {
+        self.store_request_snapshot(snapshot).await
+    }
+
+    async fn request_snapshot(&self, request_key: &str) -> Option<RelayRequestBillingSnapshot> {
+        self.request_snapshot(request_key).await
     }
 }
 
@@ -916,6 +976,8 @@ pub struct RelayRouteState {
     pub auth_store: Arc<dyn TokenRepository>,
     pub channel_repo: Arc<dyn ChannelRepository>,
     pub billing_store: Arc<dyn RelayBillingPort>,
+    pub subscription_funding_repo: Option<Arc<dyn SubscriptionFundingRepository>>,
+    pub user_billing_preference_repo: Option<Arc<dyn UserBillingPreferencePort>>,
     pub channel_health_store: Arc<dyn RelayChannelHealthPort>,
     pub channel_selection_service: Arc<ChannelSelectionService>,
     pub observability: Arc<ObservabilityComponents>,
@@ -943,6 +1005,8 @@ impl Default for RelayRouteState {
                 StringCache::default(),
             )),
             billing_store: Arc::new(RelayBillingStore::with_defaults()),
+            subscription_funding_repo: None,
+            user_billing_preference_repo: None,
             channel_health_store: Arc::new(CacheBackedRelayChannelHealthStore::new(
                 StringCache::default(),
             )),
@@ -1040,6 +1104,7 @@ mod tests {
                 weight: 1,
                 base_url: None,
                 credentials: vec![],
+                credential: None,
             }))
         }
 
@@ -1058,6 +1123,7 @@ mod tests {
                 weight: 100,
                 base_url: Some("https://primary.invalid".into()),
                 credentials: vec!["primary-credential".into()],
+                credential: Some("primary-credential".into()),
             }])
         }
     }

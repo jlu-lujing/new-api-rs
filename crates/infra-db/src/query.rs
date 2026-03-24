@@ -1,4 +1,4 @@
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -263,8 +263,11 @@ impl FileQueryStore {
         }
         let contents = serde_json::to_string_pretty(rows)
             .map_err(|err| format!("failed to serialize query store {:?}: {err}", self.path))?;
+        static TMP_FILE_COUNTER: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let tmp_suffix = TMP_FILE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp_path = self.path.with_extension(format!(
-            "{}.tmp",
+            "{}.{tmp_suffix}.tmp",
             self.path
                 .extension()
                 .and_then(|ext| ext.to_str())
@@ -328,7 +331,7 @@ impl QueryBackend for FileQueryStore {
 #[cfg(test)]
 mod tests {
     use super::{FileQueryStore, InMemoryQueryStore, QueryBackend, QueryKey, SqlStubQueryBackend};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     use std::collections::HashMap;
 
     #[test]

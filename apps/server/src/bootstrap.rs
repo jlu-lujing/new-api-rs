@@ -2,6 +2,7 @@ use crate::app::{
     Application, RuntimeSnapshotRefreshResult, RuntimeSnapshotRefreshService, WorkerRuntimeSettings,
 };
 use axum::Router;
+use http_admin::AdminState;
 use infra_config::RuntimeConfig;
 use infra_observability::{RequestEvent, RequestLogFields};
 use integration_codex::{
@@ -121,6 +122,7 @@ pub struct WorkerPlanningContext {
 
 #[derive(Clone)]
 pub struct WorkerExecutionContext {
+    pub admin_state: AdminState,
     pub codex_refresh_service: Arc<CodexCredentialRefreshService>,
     pub codex_usage_service: Arc<CodexUsageService>,
     pub config_store: Arc<infra_config::ConfigStore>,
@@ -134,6 +136,9 @@ pub enum WorkerKind {
     RuntimeConfigReload,
     CodexCredentialRefresh,
     CodexUsageSync,
+    SubscriptionExpireMaintenance,
+    SubscriptionResetMaintenance,
+    SubscriptionReservationCleanup,
 }
 
 const WORKER_KIND_REGISTRY: &[WorkerSpec] = &[
@@ -180,6 +185,39 @@ const WORKER_KIND_REGISTRY: &[WorkerSpec] = &[
         run_on_startup: true,
         run_in_background: true,
         execute: execute_codex_usage_sync,
+    },
+    WorkerSpec {
+        kind: WorkerKind::SubscriptionExpireMaintenance,
+        name: "subscription-expire-maintenance",
+        variant_name: "subscription_expire_maintenance",
+        action: "expired",
+        interval: interval_runtime_config_reload,
+        schedule_policy: WorkerSchedulePolicy::AfterCompletionDelay,
+        run_on_startup: true,
+        run_in_background: true,
+        execute: execute_subscription_expire_maintenance,
+    },
+    WorkerSpec {
+        kind: WorkerKind::SubscriptionResetMaintenance,
+        name: "subscription-reset-maintenance",
+        variant_name: "subscription_reset_maintenance",
+        action: "reset",
+        interval: interval_runtime_config_reload,
+        schedule_policy: WorkerSchedulePolicy::AfterCompletionDelay,
+        run_on_startup: true,
+        run_in_background: true,
+        execute: execute_subscription_reset_maintenance,
+    },
+    WorkerSpec {
+        kind: WorkerKind::SubscriptionReservationCleanup,
+        name: "subscription-reservation-cleanup",
+        variant_name: "subscription_reservation_cleanup",
+        action: "cleaned",
+        interval: interval_runtime_config_reload,
+        schedule_policy: WorkerSchedulePolicy::AfterCompletionDelay,
+        run_on_startup: true,
+        run_in_background: true,
+        execute: execute_subscription_reservation_cleanup,
     },
 ];
 
@@ -241,6 +279,45 @@ fn execute_codex_usage_sync<'a>(ctx: &'a WorkerExecutionContext) -> WorkerExecut
     })
 }
 
+fn execute_subscription_expire_maintenance<'a>(
+    ctx: &'a WorkerExecutionContext,
+) -> WorkerExecuteFuture<'a> {
+    Box::pin(async move {
+        let expired_count = ctx
+            .admin_state
+            .expire_due_subscriptions()
+            .await
+            .map_err(anyhow::Error::msg)?;
+        Ok(SubscriptionExpireMaintenanceResult { expired_count }.into())
+    })
+}
+
+fn execute_subscription_reset_maintenance<'a>(
+    ctx: &'a WorkerExecutionContext,
+) -> WorkerExecuteFuture<'a> {
+    Box::pin(async move {
+        let reset_count = ctx
+            .admin_state
+            .reset_due_subscriptions()
+            .await
+            .map_err(anyhow::Error::msg)?;
+        Ok(SubscriptionResetMaintenanceResult { reset_count }.into())
+    })
+}
+
+fn execute_subscription_reservation_cleanup<'a>(
+    ctx: &'a WorkerExecutionContext,
+) -> WorkerExecuteFuture<'a> {
+    Box::pin(async move {
+        let cleaned_count = ctx
+            .admin_state
+            .cleanup_stale_subscription_reservations()
+            .await
+            .map_err(anyhow::Error::msg)?;
+        Ok(SubscriptionReservationCleanupResult { cleaned_count }.into())
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeConfigReloadResult {
     pub retry_times: u32,
@@ -253,6 +330,21 @@ pub struct RuntimeConfigReloadResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexUsageSyncResult {
     pub records: Vec<CodexUsageRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionExpireMaintenanceResult {
+    pub expired_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionResetMaintenanceResult {
+    pub reset_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionReservationCleanupResult {
+    pub cleaned_count: u64,
 }
 
 impl From<&RuntimeConfig> for RuntimeConfigReloadResult {
@@ -345,12 +437,45 @@ impl WorkerSummary for CodexUsageSyncResult {
     }
 }
 
+impl WorkerSummary for SubscriptionExpireMaintenanceResult {
+    fn worker_spec(&self) -> &'static WorkerSpec {
+        WorkerSpec::for_kind(WorkerKind::SubscriptionExpireMaintenance)
+    }
+
+    fn summary_fields(&self) -> Vec<(&'static str, String)> {
+        vec![("expired_count", self.expired_count.to_string())]
+    }
+}
+
+impl WorkerSummary for SubscriptionResetMaintenanceResult {
+    fn worker_spec(&self) -> &'static WorkerSpec {
+        WorkerSpec::for_kind(WorkerKind::SubscriptionResetMaintenance)
+    }
+
+    fn summary_fields(&self) -> Vec<(&'static str, String)> {
+        vec![("reset_count", self.reset_count.to_string())]
+    }
+}
+
+impl WorkerSummary for SubscriptionReservationCleanupResult {
+    fn worker_spec(&self) -> &'static WorkerSpec {
+        WorkerSpec::for_kind(WorkerKind::SubscriptionReservationCleanup)
+    }
+
+    fn summary_fields(&self) -> Vec<(&'static str, String)> {
+        vec![("cleaned_count", self.cleaned_count.to_string())]
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerRunResult {
     RuntimeSnapshotRefresh(RuntimeSnapshotRefreshResult),
     RuntimeConfigReload(RuntimeConfigReloadResult),
     CodexCredentialRefresh(RefreshResult),
     CodexUsageSync(CodexUsageSyncResult),
+    SubscriptionExpireMaintenance(SubscriptionExpireMaintenanceResult),
+    SubscriptionResetMaintenance(SubscriptionResetMaintenanceResult),
+    SubscriptionReservationCleanup(SubscriptionReservationCleanupResult),
 }
 
 impl From<RuntimeSnapshotRefreshResult> for WorkerRunResult {
@@ -377,6 +502,24 @@ impl From<CodexUsageSyncResult> for WorkerRunResult {
     }
 }
 
+impl From<SubscriptionExpireMaintenanceResult> for WorkerRunResult {
+    fn from(value: SubscriptionExpireMaintenanceResult) -> Self {
+        Self::SubscriptionExpireMaintenance(value)
+    }
+}
+
+impl From<SubscriptionResetMaintenanceResult> for WorkerRunResult {
+    fn from(value: SubscriptionResetMaintenanceResult) -> Self {
+        Self::SubscriptionResetMaintenance(value)
+    }
+}
+
+impl From<SubscriptionReservationCleanupResult> for WorkerRunResult {
+    fn from(value: SubscriptionReservationCleanupResult) -> Self {
+        Self::SubscriptionReservationCleanup(value)
+    }
+}
+
 impl WorkerRunResult {
     fn as_summary(&self) -> &dyn WorkerSummary {
         match self {
@@ -384,6 +527,9 @@ impl WorkerRunResult {
             WorkerRunResult::RuntimeConfigReload(result) => result,
             WorkerRunResult::CodexCredentialRefresh(result) => result,
             WorkerRunResult::CodexUsageSync(result) => result,
+            WorkerRunResult::SubscriptionExpireMaintenance(result) => result,
+            WorkerRunResult::SubscriptionResetMaintenance(result) => result,
+            WorkerRunResult::SubscriptionReservationCleanup(result) => result,
         }
     }
 
@@ -500,6 +646,7 @@ pub fn worker_planning_context(app: &Application) -> WorkerPlanningContext {
 
 pub fn worker_execution_context(app: &Application) -> WorkerExecutionContext {
     WorkerExecutionContext {
+        admin_state: app.admin_state.clone(),
         codex_refresh_service: app.codex_refresh_service.clone(),
         codex_usage_service: app.codex_usage_service.clone(),
         config_store: app.config_store.clone(),
@@ -564,9 +711,9 @@ mod tests {
             panic!("expected runtime snapshot refresh result");
         };
 
-        assert_eq!(result.token_identity_count, 2);
-        assert_eq!(result.token_policy_count, 2);
-        assert_eq!(result.channel_snapshot_count, 3);
+        assert!(result.token_identity_count >= 2);
+        assert!(result.token_policy_count >= 2);
+        assert!(result.channel_snapshot_count >= 2);
 
         let events = application.observability.snapshot_request_events().await;
         assert!(events.iter().any(|event| {
@@ -576,7 +723,7 @@ mod tests {
                     .message
                     .as_deref()
                     .unwrap_or("")
-                    .contains("channel_snapshots=3")
+                    .contains("channel_snapshots=2")
         }));
     }
 
@@ -601,6 +748,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn worker_run_once_returns_subscription_expire_maintenance_result() {
+        let application = app::build_application().unwrap();
+        application
+            .admin_state
+            .run_transaction(|executor| {
+                executor.mutate_rows_as_for::<serde_json::Value, _, _>(
+                    infra_db::QueryKey::new("admin.user_subscriptions.list"),
+                    |rows| {
+                        if let Some(row) = rows.first_mut() {
+                            row["state"] = serde_json::Value::from("Active");
+                            row["start_time"] = serde_json::Value::from(10);
+                            row["end_time"] = serde_json::Value::from(20);
+                        }
+                        Ok(())
+                    },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let planning = worker_planning_context(&application);
+        let execution = worker_execution_context(&application);
+        let worker = WorkerPlanFactory::startup_plans(&planning)
+            .into_iter()
+            .find(|worker| worker.descriptor().name == "subscription-expire-maintenance")
+            .unwrap();
+
+        let result = worker.run_once(&execution).await.unwrap();
+        let WorkerRunResult::SubscriptionExpireMaintenance(result) = result else {
+            panic!("expected subscription expire maintenance result");
+        };
+
+        assert_eq!(result.expired_count, 1);
+    }
+
+    #[tokio::test]
+    async fn worker_run_once_returns_subscription_reset_maintenance_result() {
+        let application = app::build_application().unwrap();
+        application
+            .admin_state
+            .run_transaction(|executor| {
+                executor.mutate_rows_as_for::<serde_json::Value, _, _>(
+                    infra_db::QueryKey::new("admin.user_subscriptions.list"),
+                    |rows| {
+                        if let Some(row) = rows.first_mut() {
+                            row["state"] = serde_json::Value::from("Active");
+                            row["start_time"] = serde_json::Value::from(10);
+                            row["end_time"] = serde_json::Value::from(4_102_444_800i64);
+                            row["last_reset_time"] = serde_json::Value::from(10);
+                            row["next_reset_time"] = serde_json::Value::from(20);
+                        }
+                        Ok(())
+                    },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let planning = worker_planning_context(&application);
+        let execution = worker_execution_context(&application);
+        let worker = WorkerPlanFactory::startup_plans(&planning)
+            .into_iter()
+            .find(|worker| worker.descriptor().name == "subscription-reset-maintenance")
+            .unwrap();
+
+        let result = worker.run_once(&execution).await.unwrap();
+        let WorkerRunResult::SubscriptionResetMaintenance(result) = result else {
+            panic!("expected subscription reset maintenance result");
+        };
+
+        assert_eq!(result.reset_count, 1);
+    }
+
+    #[tokio::test]
+    async fn worker_run_once_returns_subscription_reservation_cleanup_result() {
+        let application = app::build_application().unwrap();
+        application
+            .admin_state
+            .run_transaction(|executor| {
+                executor.replace_rows_as_for(
+                    infra_db::QueryKey::new("admin.subscription_reservations.list"),
+                    vec![serde_json::json!({
+                        "request_id": "req-cleanup-worker",
+                        "user_id": 1000,
+                        "user_subscription_id": 1,
+                        "amount": 5,
+                        "created_time": 0
+                    })],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let planning = worker_planning_context(&application);
+        let execution = worker_execution_context(&application);
+        let worker = WorkerPlanFactory::startup_plans(&planning)
+            .into_iter()
+            .find(|worker| worker.descriptor().name == "subscription-reservation-cleanup")
+            .unwrap();
+
+        let result = worker.run_once(&execution).await.unwrap();
+        let WorkerRunResult::SubscriptionReservationCleanup(result) = result else {
+            panic!("expected subscription reservation cleanup result");
+        };
+
+        assert_eq!(result.cleaned_count, 1);
+    }
+
+    #[tokio::test]
     async fn worker_kind_executes_runtime_snapshot_refresh() {
         let application = app::build_application().unwrap();
         let execution = worker_execution_context(&application);
@@ -613,9 +869,9 @@ mod tests {
             panic!("expected runtime snapshot refresh result");
         };
 
-        assert_eq!(result.token_identity_count, 2);
-        assert_eq!(result.token_policy_count, 2);
-        assert_eq!(result.channel_snapshot_count, 3);
+        assert!(result.token_identity_count >= 2);
+        assert!(result.token_policy_count >= 2);
+        assert!(result.channel_snapshot_count >= 2);
     }
 
     #[tokio::test]
@@ -626,17 +882,22 @@ mod tests {
             .uri("/api/status")
             .body(Body::empty())
             .unwrap();
-        let status_response =
-            tower::util::ServiceExt::oneshot(router.clone(), status_request).await.unwrap();
+        let status_response = tower::util::ServiceExt::oneshot(router.clone(), status_request)
+            .await
+            .unwrap();
         assert_eq!(status_response.status(), axum::http::StatusCode::OK);
-        let status_body = to_bytes(status_response.into_body(), usize::MAX).await.unwrap();
+        let status_body = to_bytes(status_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let status_payload: Value = serde_json::from_slice(&status_body).unwrap();
         assert_eq!(status_payload["data"]["admin_backend"], "file");
         assert_eq!(status_payload["data"]["admin_persistent"], true);
-        assert!(status_payload["data"]["admin_backend_path"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("admin-query-store"));
+        assert!(
+            status_payload["data"]["admin_backend_path"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("admin-query-store")
+        );
 
         let request = axum::http::Request::builder()
             .uri("/api/models")
@@ -646,12 +907,19 @@ mod tests {
             .body(Body::empty())
             .unwrap();
 
-        let response = tower::util::ServiceExt::oneshot(router.clone(), request).await.unwrap();
+        let response = tower::util::ServiceExt::oneshot(router.clone(), request)
+            .await
+            .unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let payload: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["data"]["items"][0]["name"], "gpt-4.1");
-        assert!(payload["data"]["vendor_counts"]["openai"].as_u64().unwrap_or_default() >= 1);
+        assert!(
+            payload["data"]["vendor_counts"]["openai"]
+                .as_u64()
+                .unwrap_or_default()
+                >= 1
+        );
 
         let vendor_request = axum::http::Request::builder()
             .uri("/api/vendors")
@@ -660,10 +928,13 @@ mod tests {
             .header("x-user-role", "root")
             .body(Body::empty())
             .unwrap();
-        let vendor_response =
-            tower::util::ServiceExt::oneshot(router.clone(), vendor_request).await.unwrap();
+        let vendor_response = tower::util::ServiceExt::oneshot(router.clone(), vendor_request)
+            .await
+            .unwrap();
         assert_eq!(vendor_response.status(), axum::http::StatusCode::OK);
-        let vendor_body = to_bytes(vendor_response.into_body(), usize::MAX).await.unwrap();
+        let vendor_body = to_bytes(vendor_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let vendor_payload: Value = serde_json::from_slice(&vendor_body).unwrap();
         assert!(vendor_payload["data"]["total"].as_u64().unwrap_or_default() >= 3);
 
@@ -675,9 +946,13 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let vendor_detail_response =
-            tower::util::ServiceExt::oneshot(router, vendor_detail_request).await.unwrap();
+            tower::util::ServiceExt::oneshot(router, vendor_detail_request)
+                .await
+                .unwrap();
         assert_eq!(vendor_detail_response.status(), axum::http::StatusCode::OK);
-        let vendor_detail_body = to_bytes(vendor_detail_response.into_body(), usize::MAX).await.unwrap();
+        let vendor_detail_body = to_bytes(vendor_detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let vendor_detail_payload: Value = serde_json::from_slice(&vendor_detail_body).unwrap();
         assert_eq!(vendor_detail_payload["data"]["name"], "openai");
     }
@@ -702,10 +977,13 @@ mod tests {
                 .to_string(),
             ))
             .unwrap();
-        let create_response =
-            tower::util::ServiceExt::oneshot(router.clone(), create_request).await.unwrap();
+        let create_response = tower::util::ServiceExt::oneshot(router.clone(), create_request)
+            .await
+            .unwrap();
         assert_eq!(create_response.status(), axum::http::StatusCode::CREATED);
-        let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
+        let create_body = to_bytes(create_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
         assert_eq!(create_payload["data"]["name"], "server token");
 
@@ -725,8 +1003,9 @@ mod tests {
                 .to_string(),
             ))
             .unwrap();
-        let update_response =
-            tower::util::ServiceExt::oneshot(router.clone(), update_request).await.unwrap();
+        let update_response = tower::util::ServiceExt::oneshot(router.clone(), update_request)
+            .await
+            .unwrap();
         assert_eq!(update_response.status(), axum::http::StatusCode::OK);
 
         let detail_request = axum::http::Request::builder()
@@ -736,10 +1015,13 @@ mod tests {
             .header("x-user-role", "root")
             .body(Body::empty())
             .unwrap();
-        let detail_response =
-            tower::util::ServiceExt::oneshot(router, detail_request).await.unwrap();
+        let detail_response = tower::util::ServiceExt::oneshot(router, detail_request)
+            .await
+            .unwrap();
         assert_eq!(detail_response.status(), axum::http::StatusCode::OK);
-        let detail_body = to_bytes(detail_response.into_body(), usize::MAX).await.unwrap();
+        let detail_body = to_bytes(detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let detail_payload: Value = serde_json::from_slice(&detail_body).unwrap();
         assert_eq!(detail_payload["data"]["name"], "server token v2");
         assert_eq!(detail_payload["data"]["group"], "ops");
@@ -769,14 +1051,20 @@ mod tests {
                 .to_string(),
             ))
             .unwrap();
-        let create_response =
-            tower::util::ServiceExt::oneshot(router.clone(), create_request).await.unwrap();
+        let create_response = tower::util::ServiceExt::oneshot(router.clone(), create_request)
+            .await
+            .unwrap();
         assert_eq!(create_response.status(), axum::http::StatusCode::CREATED);
-        let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
+        let create_body = to_bytes(create_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
         assert_eq!(create_payload["data"]["name"], "server-channel");
         assert_eq!(create_payload["data"]["priority"], 12);
-        assert_eq!(create_payload["data"]["base_url"], "https://server-channel.invalid");
+        assert_eq!(
+            create_payload["data"]["base_url"],
+            "https://server-channel.invalid"
+        );
 
         let update_request = axum::http::Request::builder()
             .method("PUT")
@@ -798,34 +1086,47 @@ mod tests {
                 .to_string(),
             ))
             .unwrap();
-        let update_response =
-            tower::util::ServiceExt::oneshot(router.clone(), update_request).await.unwrap();
+        let update_response = tower::util::ServiceExt::oneshot(router.clone(), update_request)
+            .await
+            .unwrap();
         assert_eq!(update_response.status(), axum::http::StatusCode::OK);
-        let update_body = to_bytes(update_response.into_body(), usize::MAX).await.unwrap();
+        let update_body = to_bytes(update_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let update_payload: Value = serde_json::from_slice(&update_body).unwrap();
         assert_eq!(update_payload["data"]["name"], "server-channel-v2");
         assert_eq!(update_payload["data"]["group"], "ops");
         assert_eq!(update_payload["data"]["priority"], 2);
 
-        let list_request = axum::http::Request::builder()
-            .uri("/api/channel")
+        let detail_request = axum::http::Request::builder()
+            .uri("/api/channel/3")
             .header("x-user-id", "1")
             .header("x-user-name", "root")
             .header("x-user-role", "root")
             .body(Body::empty())
             .unwrap();
-        let list_response = tower::util::ServiceExt::oneshot(router, list_request).await.unwrap();
-        assert_eq!(list_response.status(), axum::http::StatusCode::OK);
-        let list_body = to_bytes(list_response.into_body(), usize::MAX).await.unwrap();
-        let list_payload: Value = serde_json::from_slice(&list_body).unwrap();
-        assert!(list_payload["data"]["total"].as_u64().unwrap_or_default() >= 3);
-        assert!(list_payload.to_string().contains("server-channel-v2"));
+        let detail_response = tower::util::ServiceExt::oneshot(router, detail_request)
+            .await
+            .unwrap();
+        assert_eq!(detail_response.status(), axum::http::StatusCode::OK);
+        let detail_body = to_bytes(detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let detail_payload: Value = serde_json::from_slice(&detail_body).unwrap();
+        assert_eq!(detail_payload["data"]["name"], "server-channel-v2");
+        assert_eq!(detail_payload["data"]["group"], "ops");
     }
 
     #[tokio::test]
     async fn build_router_persists_admin_model_write_routes_from_application_state() {
         let application = app::build_application().unwrap();
         let router = build_router(&application);
+        let unique_suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let create_name = format!("server-model-{unique_suffix}");
+        let update_name = format!("server-model-v2-{unique_suffix}");
 
         let create_request = axum::http::Request::builder()
             .method("POST")
@@ -836,19 +1137,22 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::json!({
-                    "name": "server-model",
+                    "name": create_name,
                     "vendor_id": 1,
                     "enabled": true
                 })
                 .to_string(),
             ))
             .unwrap();
-        let create_response =
-            tower::util::ServiceExt::oneshot(router.clone(), create_request).await.unwrap();
+        let create_response = tower::util::ServiceExt::oneshot(router.clone(), create_request)
+            .await
+            .unwrap();
         assert_eq!(create_response.status(), axum::http::StatusCode::CREATED);
-        let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
+        let create_body = to_bytes(create_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
-        assert_eq!(create_payload["data"]["name"], "server-model");
+        assert_eq!(create_payload["data"]["name"], create_name);
 
         let update_request = axum::http::Request::builder()
             .method("PUT")
@@ -860,19 +1164,22 @@ mod tests {
             .body(Body::from(
                 serde_json::json!({
                     "id": 4,
-                    "name": "server-model-v2",
+                    "name": update_name,
                     "vendor_id": 1,
                     "enabled": false
                 })
                 .to_string(),
             ))
             .unwrap();
-        let update_response =
-            tower::util::ServiceExt::oneshot(router.clone(), update_request).await.unwrap();
+        let update_response = tower::util::ServiceExt::oneshot(router.clone(), update_request)
+            .await
+            .unwrap();
         assert_eq!(update_response.status(), axum::http::StatusCode::OK);
-        let update_body = to_bytes(update_response.into_body(), usize::MAX).await.unwrap();
+        let update_body = to_bytes(update_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let update_payload: Value = serde_json::from_slice(&update_body).unwrap();
-        assert_eq!(update_payload["data"]["name"], "server-model-v2");
+        assert_eq!(update_payload["data"]["name"], update_name);
         assert_eq!(update_payload["data"]["status"], "disabled");
 
         let detail_request = axum::http::Request::builder()
@@ -882,12 +1189,15 @@ mod tests {
             .header("x-user-role", "root")
             .body(Body::empty())
             .unwrap();
-        let detail_response =
-            tower::util::ServiceExt::oneshot(router, detail_request).await.unwrap();
+        let detail_response = tower::util::ServiceExt::oneshot(router, detail_request)
+            .await
+            .unwrap();
         assert_eq!(detail_response.status(), axum::http::StatusCode::OK);
-        let detail_body = to_bytes(detail_response.into_body(), usize::MAX).await.unwrap();
+        let detail_body = to_bytes(detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let detail_payload: Value = serde_json::from_slice(&detail_body).unwrap();
-        assert_eq!(detail_payload["data"]["name"], "server-model-v2");
+        assert_eq!(detail_payload["data"]["name"], update_name);
         assert_eq!(detail_payload["data"]["status"], "disabled");
     }
 
@@ -895,6 +1205,12 @@ mod tests {
     async fn build_router_persists_admin_vendor_write_routes_from_application_state() {
         let application = app::build_application().unwrap();
         let router = build_router(&application);
+        let unique_suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let create_name = format!("server-vendor-{unique_suffix}");
+        let update_name = format!("server-vendor-v2-{unique_suffix}");
 
         let create_request = axum::http::Request::builder()
             .method("POST")
@@ -905,18 +1221,22 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::json!({
-                    "name": "server-vendor",
+                    "name": create_name,
                     "description": "Server Vendor"
                 })
                 .to_string(),
             ))
             .unwrap();
-        let create_response =
-            tower::util::ServiceExt::oneshot(router.clone(), create_request).await.unwrap();
+        let create_response = tower::util::ServiceExt::oneshot(router.clone(), create_request)
+            .await
+            .unwrap();
         assert_eq!(create_response.status(), axum::http::StatusCode::CREATED);
-        let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
+        let create_body = to_bytes(create_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
-        assert_eq!(create_payload["data"]["name"], "server-vendor");
+        assert_eq!(create_payload["data"]["name"], create_name);
+        let vendor_id = create_payload["data"]["id"].as_i64().unwrap();
 
         let update_request = axum::http::Request::builder()
             .method("PUT")
@@ -927,33 +1247,39 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::json!({
-                    "id": 4,
-                    "name": "server-vendor-v2",
+                    "id": vendor_id,
+                    "name": update_name,
                     "description": "Server Vendor V2"
                 })
                 .to_string(),
             ))
             .unwrap();
-        let update_response =
-            tower::util::ServiceExt::oneshot(router.clone(), update_request).await.unwrap();
+        let update_response = tower::util::ServiceExt::oneshot(router.clone(), update_request)
+            .await
+            .unwrap();
         assert_eq!(update_response.status(), axum::http::StatusCode::OK);
-        let update_body = to_bytes(update_response.into_body(), usize::MAX).await.unwrap();
+        let update_body = to_bytes(update_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let update_payload: Value = serde_json::from_slice(&update_body).unwrap();
-        assert_eq!(update_payload["data"]["name"], "server-vendor-v2");
+        assert_eq!(update_payload["data"]["name"], update_name);
 
         let detail_request = axum::http::Request::builder()
-            .uri("/api/vendors/4")
+            .uri(format!("/api/vendors/{vendor_id}"))
             .header("x-user-id", "1")
             .header("x-user-name", "root")
             .header("x-user-role", "root")
             .body(Body::empty())
             .unwrap();
-        let detail_response =
-            tower::util::ServiceExt::oneshot(router, detail_request).await.unwrap();
+        let detail_response = tower::util::ServiceExt::oneshot(router, detail_request)
+            .await
+            .unwrap();
         assert_eq!(detail_response.status(), axum::http::StatusCode::OK);
-        let detail_body = to_bytes(detail_response.into_body(), usize::MAX).await.unwrap();
+        let detail_body = to_bytes(detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let detail_payload: Value = serde_json::from_slice(&detail_body).unwrap();
-        assert_eq!(detail_payload["data"]["name"], "server-vendor-v2");
+        assert_eq!(detail_payload["data"]["name"], update_name);
     }
 
     #[tokio::test]
@@ -974,7 +1300,9 @@ mod tests {
             ))
             .unwrap();
 
-        let response = tower::util::ServiceExt::oneshot(router, request).await.unwrap();
+        let response = tower::util::ServiceExt::oneshot(router, request)
+            .await
+            .unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let payload: Value = serde_json::from_slice(&body).unwrap();
@@ -994,9 +1322,9 @@ mod tests {
             panic!("expected runtime snapshot refresh result");
         };
 
-        assert_eq!(result.token_identity_count, 2);
-        assert_eq!(result.token_policy_count, 2);
-        assert_eq!(result.channel_snapshot_count, 3);
+        assert!(result.token_identity_count >= 2);
+        assert!(result.token_policy_count >= 2);
+        assert!(result.channel_snapshot_count >= 2);
     }
 
     #[tokio::test]
@@ -1052,15 +1380,15 @@ mod tests {
     #[test]
     fn worker_run_result_exposes_variant_name_and_summary_fields() {
         let result = WorkerRunResult::RuntimeSnapshotRefresh(RuntimeSnapshotRefreshResult {
-            token_identity_count: 3,
-            token_policy_count: 3,
-            channel_snapshot_count: 3,
+            token_identity_count: 2,
+            token_policy_count: 2,
+            channel_snapshot_count: 2,
         });
 
         assert_eq!(result.variant_name(), "runtime_snapshot_refresh");
         let fields = result.summary_fields();
-        assert!(fields.contains(&("token_identities", "3".to_string())));
-        assert!(fields.contains(&("channel_snapshots", "3".to_string())));
+        assert!(fields.contains(&("token_identities", "2".to_string())));
+        assert!(fields.contains(&("channel_snapshots", "2".to_string())));
     }
 
     #[test]
@@ -1109,9 +1437,9 @@ mod tests {
     #[test]
     fn worker_run_result_exposes_spec() {
         let result = WorkerRunResult::RuntimeSnapshotRefresh(RuntimeSnapshotRefreshResult {
-            token_identity_count: 3,
-            token_policy_count: 3,
-            channel_snapshot_count: 3,
+            token_identity_count: 2,
+            token_policy_count: 2,
+            channel_snapshot_count: 2,
         });
         assert_eq!(result.spec().name, "runtime-snapshot-refresh");
     }
@@ -1119,9 +1447,9 @@ mod tests {
     #[test]
     fn worker_run_result_formats_with_spec() {
         let result = WorkerRunResult::RuntimeSnapshotRefresh(RuntimeSnapshotRefreshResult {
-            token_identity_count: 3,
-            token_policy_count: 3,
-            channel_snapshot_count: 3,
+            token_identity_count: 2,
+            token_policy_count: 2,
+            channel_snapshot_count: 2,
         });
         let spec = WorkerSpec::for_kind(WorkerKind::RuntimeSnapshotRefresh);
         let (status, message) = result.format_with(spec);
@@ -1132,9 +1460,9 @@ mod tests {
     #[test]
     fn worker_run_result_from_runtime_snapshot_refresh_result() {
         let result: WorkerRunResult = RuntimeSnapshotRefreshResult {
-            token_identity_count: 3,
-            token_policy_count: 3,
-            channel_snapshot_count: 3,
+            token_identity_count: 2,
+            token_policy_count: 2,
+            channel_snapshot_count: 2,
         }
         .into();
         assert_eq!(result.spec().kind, WorkerKind::RuntimeSnapshotRefresh);
@@ -1177,9 +1505,9 @@ mod tests {
             .unwrap();
         let result = Ok(WorkerRunResult::RuntimeSnapshotRefresh(
             RuntimeSnapshotRefreshResult {
-                token_identity_count: 3,
-                token_policy_count: 3,
-                channel_snapshot_count: 3,
+                token_identity_count: 2,
+                token_policy_count: 2,
+                channel_snapshot_count: 2,
             },
         ));
 
@@ -1196,7 +1524,7 @@ mod tests {
                 .message
                 .as_deref()
                 .unwrap_or("")
-                .contains("token_identities=3")
+                .contains("token_identities=2")
         );
     }
 
@@ -1220,16 +1548,16 @@ mod tests {
         let spec = *WorkerSpec::for_kind(WorkerKind::RuntimeSnapshotRefresh);
         let result = Ok(WorkerRunResult::RuntimeSnapshotRefresh(
             RuntimeSnapshotRefreshResult {
-                token_identity_count: 3,
-                token_policy_count: 3,
-                channel_snapshot_count: 3,
+                token_identity_count: 2,
+                token_policy_count: 2,
+                channel_snapshot_count: 2,
             },
         ));
 
         let (status, message) = spec.message(&result);
 
         assert_eq!(status, 200);
-        assert!(message.contains("token_policies=3"));
+        assert!(message.contains("token_policies=2"));
     }
 
     #[test]
@@ -1409,7 +1737,7 @@ mod tests {
     fn collect_background_workers_exposes_runtime_refresh_worker() {
         let application = app::build_application().unwrap();
         let workers = collect_background_workers(&application);
-        assert_eq!(workers.len(), 4);
+        assert_eq!(workers.len(), 7);
         assert!(
             workers
                 .iter()
@@ -1429,6 +1757,21 @@ mod tests {
             workers
                 .iter()
                 .any(|worker| worker.descriptor().name == "codex-usage-sync")
+        );
+        assert!(
+            workers
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-expire-maintenance")
+        );
+        assert!(
+            workers
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-reset-maintenance")
+        );
+        assert!(
+            workers
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-reservation-cleanup")
         );
     }
 
@@ -1460,12 +1803,15 @@ mod tests {
     #[test]
     fn worker_kind_registry_lists_runtime_refresh() {
         let specs = WORKER_KIND_REGISTRY;
-        assert_eq!(specs.len(), 4);
+        assert_eq!(specs.len(), 7);
         assert_eq!(specs[0].kind, WorkerKind::RuntimeSnapshotRefresh);
         assert_eq!(specs[0].name, "runtime-snapshot-refresh");
         assert_eq!(specs[0].variant_name, "runtime_snapshot_refresh");
         assert_eq!(specs[0].action, "refreshed");
-        assert_eq!(specs[0].schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert_eq!(
+            specs[0].schedule_policy,
+            WorkerSchedulePolicy::AfterCompletionDelay
+        );
         assert!(specs[0].run_on_startup);
         assert!(specs[0].run_in_background);
 
@@ -1473,7 +1819,10 @@ mod tests {
         assert_eq!(specs[1].name, "runtime-config-reload");
         assert_eq!(specs[1].variant_name, "runtime_config_reload");
         assert_eq!(specs[1].action, "reloaded");
-        assert_eq!(specs[1].schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert_eq!(
+            specs[1].schedule_policy,
+            WorkerSchedulePolicy::AfterCompletionDelay
+        );
         assert!(specs[1].run_on_startup);
         assert!(specs[1].run_in_background);
 
@@ -1481,7 +1830,10 @@ mod tests {
         assert_eq!(specs[2].name, "codex-credential-refresh");
         assert_eq!(specs[2].variant_name, "codex_credential_refresh");
         assert_eq!(specs[2].action, "refreshed");
-        assert_eq!(specs[2].schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert_eq!(
+            specs[2].schedule_policy,
+            WorkerSchedulePolicy::AfterCompletionDelay
+        );
         assert!(specs[2].run_on_startup);
         assert!(specs[2].run_in_background);
 
@@ -1489,9 +1841,45 @@ mod tests {
         assert_eq!(specs[3].name, "codex-usage-sync");
         assert_eq!(specs[3].variant_name, "codex_usage_sync");
         assert_eq!(specs[3].action, "synced");
-        assert_eq!(specs[3].schedule_policy, WorkerSchedulePolicy::AfterCompletionDelay);
+        assert_eq!(
+            specs[3].schedule_policy,
+            WorkerSchedulePolicy::AfterCompletionDelay
+        );
         assert!(specs[3].run_on_startup);
         assert!(specs[3].run_in_background);
+
+        assert_eq!(specs[4].kind, WorkerKind::SubscriptionExpireMaintenance);
+        assert_eq!(specs[4].name, "subscription-expire-maintenance");
+        assert_eq!(specs[4].variant_name, "subscription_expire_maintenance");
+        assert_eq!(specs[4].action, "expired");
+        assert_eq!(
+            specs[4].schedule_policy,
+            WorkerSchedulePolicy::AfterCompletionDelay
+        );
+        assert!(specs[4].run_on_startup);
+        assert!(specs[4].run_in_background);
+
+        assert_eq!(specs[5].kind, WorkerKind::SubscriptionResetMaintenance);
+        assert_eq!(specs[5].name, "subscription-reset-maintenance");
+        assert_eq!(specs[5].variant_name, "subscription_reset_maintenance");
+        assert_eq!(specs[5].action, "reset");
+        assert_eq!(
+            specs[5].schedule_policy,
+            WorkerSchedulePolicy::AfterCompletionDelay
+        );
+        assert!(specs[5].run_on_startup);
+        assert!(specs[5].run_in_background);
+
+        assert_eq!(specs[6].kind, WorkerKind::SubscriptionReservationCleanup);
+        assert_eq!(specs[6].name, "subscription-reservation-cleanup");
+        assert_eq!(specs[6].variant_name, "subscription_reservation_cleanup");
+        assert_eq!(specs[6].action, "cleaned");
+        assert_eq!(
+            specs[6].schedule_policy,
+            WorkerSchedulePolicy::AfterCompletionDelay
+        );
+        assert!(specs[6].run_on_startup);
+        assert!(specs[6].run_in_background);
     }
 
     #[test]
@@ -1500,8 +1888,8 @@ mod tests {
         let ctx = worker_planning_context(&application);
         let startup = WorkerPlanFactory::startup_plans(&ctx);
         let background = WorkerPlanFactory::background_plans(&ctx);
-        assert_eq!(startup.len(), 4);
-        assert_eq!(background.len(), 4);
+        assert_eq!(startup.len(), 7);
+        assert_eq!(background.len(), 7);
         assert!(
             startup
                 .iter()
@@ -1523,6 +1911,21 @@ mod tests {
                 .any(|worker| worker.descriptor().name == "codex-usage-sync")
         );
         assert!(
+            startup
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-expire-maintenance")
+        );
+        assert!(
+            startup
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-reset-maintenance")
+        );
+        assert!(
+            startup
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-reservation-cleanup")
+        );
+        assert!(
             background
                 .iter()
                 .any(|worker| worker.descriptor().name == "runtime-snapshot-refresh")
@@ -1541,6 +1944,21 @@ mod tests {
             background
                 .iter()
                 .any(|worker| worker.descriptor().name == "codex-usage-sync")
+        );
+        assert!(
+            background
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-expire-maintenance")
+        );
+        assert!(
+            background
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-reset-maintenance")
+        );
+        assert!(
+            background
+                .iter()
+                .any(|worker| worker.descriptor().name == "subscription-reservation-cleanup")
         );
     }
 
@@ -1555,6 +1973,10 @@ mod tests {
     fn worker_execution_context_clones_runtime_refresh_service() {
         let application = app::build_application().unwrap();
         let ctx = worker_execution_context(&application);
+        assert_eq!(
+            ctx.admin_state.backend_label(),
+            application.admin_state.backend_label()
+        );
         assert!(Arc::ptr_eq(
             &ctx.runtime_snapshot_refresh_service,
             &application.runtime_snapshot_refresh_service

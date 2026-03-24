@@ -1,62 +1,30 @@
 # Findings
 
-## Upstream product shape
+## Current High-Signal Findings
 
-`reference/new-api` is a multi-provider AI gateway plus admin/control plane.
+- The actual local reference project is `reference/new-api-go`, not `reference/nei-api`.
+- The workspace macro-architecture is already valid: `apps/server` composes `domain-*`, `provider-*`, `http-*`, and `infra-*` crates.
+- `http-admin` has improved a lot, but the larger completion risk is no longer only admin route compatibility.
+- Repository docs explicitly say implementation is still partial and many features remain scaffold-level.
 
-Core upstream backend responsibilities:
+## Evidence From Docs
 
-- relay OpenAI / Claude / Gemini style APIs
-- authenticate users and API tokens
-- select channels by model, group, priority, weight, and retry behavior
-- apply provider-specific request shaping and response normalization
-- reserve, settle, and refund quota/billing
-- expose admin APIs for channels, tokens, models, vendors, users, options, logs, and status
-- run background refresh/sync jobs
+- `README.md` says the implementation is still partial but beyond pure skeleton status.
+- `docs/development-roadmap.md` says the next deeper work after low-coupling admin slices is relay/provider parity.
+- `docs/architecture.md` says Go is now reference material, not the runtime root, so completion means behavior parity through Rust architecture rather than file-by-file porting.
 
-## Local Rust codebase shape
+## Highest-Risk Incomplete Areas Seen So Far
 
-Current Rust backend already has:
+- `crates/provider-openai-compatible/src/provider.rs`
+- `crates/provider-anthropic/src/provider.rs`
+- `crates/provider-gemini/src/provider.rs`
+- `crates/provider-platform/src/provider.rs`
+- `crates/provider-domestic/src/provider.rs`
+- `crates/provider-task/src/provider.rs`
+- `crates/integration-codex/src/usage.rs`
 
-- unified `apps/server` startup and composition
-- `http-relay` and `http-admin` route surfaces
-- `provider-*` registries and adapters wired into the app
-- `infra-config` runtime/startup config handling
-- `infra-db` typed query backend abstraction with `memory`, `file`, and `sql-stub`
-- background worker scheduling in `apps/server/src/bootstrap.rs`
+These still expose clear `skeleton` / `stub` signals in code or tests.
 
-## Current strengths
+## Important Constraint
 
-- architecture is cleanly modularized by crate family
-- admin routes are no longer simple hardcoded stubs
-- relay routes already accept original JSON bodies for major API families
-- runtime and backend selection are observable via status paths
-
-## Current major gaps
-
-Most likely highest-value gaps to close next:
-
-1. relay still depends on a stub channel path in app wiring
-2. persistence is still transitional and not yet a full database-backed runtime
-3. provider fidelity varies; some adapters are present but shallow
-4. billing/routing parity likely remains incomplete versus upstream behavior
-5. broader admin/control-plane parity still trails the upstream backend
-
-## Current default implementation target
-
-Primary implementation order:
-
-1. docs + executable roadmap
-2. repository-backed relay channel/routing path
-3. billing lifecycle integration on relay execution
-4. persistence hardening
-5. provider/control-plane expansion
-
-## Evidence files
-
-- `/Users/jlu/workspace/new-api-rs/README.md`
-- `/Users/jlu/workspace/new-api-rs/docs/architecture.md`
-- `/Users/jlu/workspace/new-api-rs/docs/development-roadmap.md`
-- `/Users/jlu/workspace/new-api-rs/apps/server/src/main.rs`
-- `/Users/jlu/workspace/new-api-rs/apps/server/src/bootstrap.rs`
-- `/Users/jlu/workspace/new-api-rs/apps/server/src/app.rs`
+- Completion must be defined by real behavior and verification, not by route count or JSON-shape parity alone.

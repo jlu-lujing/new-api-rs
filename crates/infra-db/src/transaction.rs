@@ -75,11 +75,12 @@ mod tests {
                     .map_err(kernel::AppError::Internal)?;
                 assert_eq!(rows[0]["id"], 1);
 
-                executor.replace_rows_as_for(
-                    QueryKey::new("admin.test"),
-                    vec![BTreeMap::from([("id".to_string(), Value::from(2))])],
-                )
-                .map_err(kernel::AppError::Internal)?;
+                executor
+                    .replace_rows_as_for(
+                        QueryKey::new("admin.test"),
+                        vec![BTreeMap::from([("id".to_string(), Value::from(2))])],
+                    )
+                    .map_err(kernel::AppError::Internal)?;
 
                 let rows = executor
                     .query_rows_as_for::<BTreeMap<String, Value>>(QueryKey::new("admin.test"))

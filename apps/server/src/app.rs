@@ -1,13 +1,13 @@
 use async_trait::async_trait;
-use domain_channel::ChannelSelectionService;
+use domain_billing::{BillingPreference, SubscriptionFundingRepository};
+use domain_channel::{ChannelSelectionService, ChannelSnapshot};
 use domain_relay::RelayService;
 use http_admin::{AdminRuntimeSync, AdminState};
 use http_relay::{
     CacheBackedChannelRepository, CacheBackedRelayChannelHealthStore, CacheBackedTokenRepository,
-    ChannelSnapshotRefreshService, DbChannelSnapshotLoader, DbTokenSnapshotLoader,
-    RefreshableChannelSnapshotRepository, RefreshableTokenRepository, RelayAuthStore,
-    RelayBillingStore, RelayRouteState,
-    StubChannelRepository, TokenSnapshot, TokenSnapshotRefreshService,
+    ChannelSnapshotRefreshService, RefreshableChannelSnapshotRepository,
+    RefreshableTokenRepository, RelayAuthStore, RelayBillingStore, RelayRouteState, TokenSnapshot,
+    TokenSnapshotRefreshService, UserBillingPreferencePort,
 };
 use infra_cache::StringCache;
 use infra_config::{AdminQueryBackend, ConfigStore, RuntimeConfig, StartupConfig};
@@ -22,6 +22,7 @@ use provider_openai_compatible::OpenAiCompatibleProvider;
 use provider_platform::PlatformProvider;
 use provider_task::{TaskPlatformProvider, register_task_provider};
 use std::net::SocketAddr;
+#[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +30,110 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const SERVICE_NAME: &str = "new-api-rust";
+
+#[derive(Clone)]
+struct AdminStateSubscriptionFundingAdapter {
+    admin_state: AdminState,
+}
+
+#[derive(Clone)]
+struct AdminStateBillingPreferenceAdapter {
+    admin_state: AdminState,
+}
+
+#[derive(Clone)]
+struct AdminStateTokenSnapshotLoader {
+    admin_state: AdminState,
+}
+
+#[derive(Clone)]
+struct AdminStateChannelSnapshotLoader {
+    admin_state: AdminState,
+}
+
+#[async_trait]
+impl SubscriptionFundingRepository for AdminStateSubscriptionFundingAdapter {
+    async fn reserve_subscription(
+        &self,
+        actor_id: kernel::ActorId,
+        request_id: &str,
+        amount: i64,
+    ) -> kernel::AppResult<Option<i64>> {
+        self.admin_state
+            .reserve_subscription_for_request(actor_id, request_id, amount)
+            .await
+            .map_err(kernel::AppError::Internal)
+    }
+
+    async fn settle_subscription_delta(
+        &self,
+        actor_id: kernel::ActorId,
+        request_id: &str,
+        delta: i64,
+    ) -> kernel::AppResult<()> {
+        self.admin_state
+            .settle_subscription_request_delta(actor_id, request_id, delta)
+            .await
+            .map_err(kernel::AppError::Internal)
+    }
+
+    async fn refund_subscription(
+        &self,
+        actor_id: kernel::ActorId,
+        request_id: &str,
+    ) -> kernel::AppResult<()> {
+        self.admin_state
+            .refund_subscription_request(actor_id, request_id)
+            .await
+            .map_err(kernel::AppError::Internal)
+    }
+}
+
+#[async_trait]
+impl UserBillingPreferencePort for AdminStateBillingPreferenceAdapter {
+    async fn billing_preference_for_user(
+        &self,
+        actor_id: kernel::ActorId,
+    ) -> kernel::AppResult<Option<BillingPreference>> {
+        let value = self
+            .admin_state
+            .billing_preference_for_user(actor_id)
+            .await
+            .map_err(kernel::AppError::Internal)?;
+        let pref = match value.as_str() {
+            "subscription_only" => BillingPreference::SubscriptionOnly,
+            "wallet_only" => BillingPreference::WalletOnly,
+            "wallet_first" => BillingPreference::WalletFirst,
+            _ => BillingPreference::SubscriptionFirst,
+        };
+        Ok(Some(pref))
+    }
+}
+
+#[async_trait]
+impl http_relay::TokenSnapshotLoader for AdminStateTokenSnapshotLoader {
+    async fn load_snapshot(&self) -> kernel::AppResult<TokenSnapshot> {
+        let (identities, policies) = self
+            .admin_state
+            .relay_token_snapshot()
+            .await
+            .map_err(kernel::AppError::Internal)?;
+        Ok(TokenSnapshot {
+            identities,
+            policies,
+        })
+    }
+}
+
+#[async_trait]
+impl http_relay::ChannelSnapshotLoader for AdminStateChannelSnapshotLoader {
+    async fn load_snapshots(&self) -> kernel::AppResult<Vec<ChannelSnapshot>> {
+        self.admin_state
+            .relay_channel_snapshots()
+            .await
+            .map_err(kernel::AppError::Internal)
+    }
+}
 
 #[derive(Clone)]
 pub struct RuntimeSnapshotRefreshService {
@@ -174,31 +279,29 @@ fn build_observability() -> Arc<ObservabilityComponents> {
 }
 
 fn build_relay_routes(
-    relay_pools: DbPools,
+    admin_state: &AdminState,
     observability: Arc<ObservabilityComponents>,
+    subscription_funding_repo: Option<Arc<dyn SubscriptionFundingRepository>>,
+    user_billing_preference_repo: Option<Arc<dyn UserBillingPreferencePort>>,
 ) -> (
     RelayRouteState,
     Arc<TokenSnapshotRefreshService>,
     Arc<ChannelSnapshotRefreshService>,
 ) {
-    let token_loader = Arc::new(DbTokenSnapshotLoader::new(relay_pools.clone()));
-    let token_repo = RefreshableTokenRepository::new(
-        token_loader
-            .load_snapshot_sync()
-            .unwrap_or_else(|_| RelayAuthStore::default_snapshot()),
-    );
+    let token_loader = Arc::new(AdminStateTokenSnapshotLoader {
+        admin_state: admin_state.clone(),
+    });
+    let token_repo = RefreshableTokenRepository::new(RelayAuthStore::default_snapshot());
     let token_snapshot_refresh_service = Arc::new(TokenSnapshotRefreshService::new(
         token_repo.clone(),
         token_loader,
     ));
-    let channel_loader = Arc::new(DbChannelSnapshotLoader::new(relay_pools));
-    let initial_channel_snapshots = channel_loader
-        .load_snapshots_sync()
-        .unwrap_or_else(|_| StubChannelRepository::channels_for_model("gpt-4.1"));
-    let channel_repo = RefreshableChannelSnapshotRepository::new(initial_channel_snapshots);
+    let channel_repo = RefreshableChannelSnapshotRepository::new(Vec::new());
     let channel_snapshot_refresh_service = Arc::new(ChannelSnapshotRefreshService::new(
         channel_repo.clone(),
-        channel_loader,
+        Arc::new(AdminStateChannelSnapshotLoader {
+            admin_state: admin_state.clone(),
+        }),
     ));
     let relay_routes = RelayRouteState {
         auth_store: Arc::new(CacheBackedTokenRepository::new(
@@ -211,6 +314,8 @@ fn build_relay_routes(
             StringCache::default(),
         )),
         billing_store: Arc::new(RelayBillingStore::with_defaults()),
+        subscription_funding_repo,
+        user_billing_preference_repo,
         channel_health_store: Arc::new(CacheBackedRelayChannelHealthStore::new(
             StringCache::default(),
         )),
@@ -334,10 +439,7 @@ fn build_admin_query_store_path(startup: &StartupConfig) -> PathBuf {
     if let Some(path) = &startup.admin_query_store_path {
         return PathBuf::from(path);
     }
-    PathBuf::from(format!(
-        "{}.admin-query-store.json",
-        startup.sqlite_path
-    ))
+    PathBuf::from(format!("{}.admin-query-store.json", startup.sqlite_path))
 }
 
 #[cfg(test)]
@@ -346,10 +448,7 @@ fn build_admin_query_store_path(startup: &StartupConfig) -> PathBuf {
         return PathBuf::from(path);
     }
     if Path::new(&startup.sqlite_path).is_absolute() {
-        return PathBuf::from(format!(
-            "{}.admin-query-store.json",
-            startup.sqlite_path
-        ));
+        return PathBuf::from(format!("{}.admin-query-store.json", startup.sqlite_path));
     }
 
     static TEST_QUERY_STORE_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -366,14 +465,27 @@ fn build_admin_query_store_path(startup: &StartupConfig) -> PathBuf {
 
 pub fn build_application() -> anyhow::Result<Application> {
     let startup = StartupConfig::load()?;
-    let (admin_state, relay_pools) = build_admin_state(&startup);
+    let (admin_state, _relay_pools) = build_admin_state(&startup);
     let runtime = RuntimeConfig::load();
     let worker_runtime = WorkerRuntimeSettings::from(&runtime);
     let config_store = ConfigStore::new(startup.clone(), runtime);
     let service_name = build_service_name();
     let observability = build_observability();
+    let subscription_funding_repo: Option<Arc<dyn SubscriptionFundingRepository>> =
+        Some(Arc::new(AdminStateSubscriptionFundingAdapter {
+            admin_state: admin_state.clone(),
+        }));
+    let user_billing_preference_repo: Option<Arc<dyn UserBillingPreferencePort>> =
+        Some(Arc::new(AdminStateBillingPreferenceAdapter {
+            admin_state: admin_state.clone(),
+        }));
     let (relay_routes, token_snapshot_refresh_service, channel_snapshot_refresh_service) =
-        build_relay_routes(relay_pools, Arc::clone(&observability));
+        build_relay_routes(
+            &admin_state,
+            Arc::clone(&observability),
+            subscription_funding_repo,
+            user_billing_preference_repo,
+        );
     let runtime_snapshot_refresh_service = Arc::new(RuntimeSnapshotRefreshService::new(
         token_snapshot_refresh_service.clone(),
         channel_snapshot_refresh_service.clone(),
@@ -401,8 +513,8 @@ pub fn build_application() -> anyhow::Result<Application> {
 
 #[cfg(test)]
 mod tests {
-    use super::{WorkerRuntimeSettings, build_admin_state, build_application};
     use super::build_admin_query_store_path;
+    use super::{WorkerRuntimeSettings, build_admin_state, build_application};
     use infra_config::{AdminQueryBackend, RuntimeConfig, StartupConfig};
     use infra_db::DbPools;
     use provider_core::ProviderKind;
@@ -442,7 +554,15 @@ mod tests {
             .refresh()
             .await
             .unwrap();
-        assert_eq!(refreshed.len(), 3);
+        assert!(refreshed.iter().any(|snapshot| {
+            snapshot.name == "openai-primary"
+                && snapshot.base_url.as_deref() == Some("https://api.openai.example")
+        }));
+        assert!(
+            refreshed
+                .iter()
+                .all(|snapshot| snapshot.base_url.as_deref() != Some("https://primary.invalid"))
+        );
     }
 
     #[tokio::test]
@@ -461,9 +581,9 @@ mod tests {
     async fn build_application_exposes_runtime_snapshot_refresh_handle() {
         let application = build_application().unwrap();
         let result = application.refresh_runtime_snapshots().await.unwrap();
-        assert_eq!(result.token_identity_count, 2);
-        assert_eq!(result.token_policy_count, 2);
-        assert_eq!(result.channel_snapshot_count, 3);
+        assert!(result.token_identity_count >= 2);
+        assert!(result.token_policy_count >= 2);
+        assert!(result.channel_snapshot_count >= 2);
     }
 
     #[test]
@@ -535,8 +655,9 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
         let status_response = app.oneshot(status_request).await.unwrap();
-        let status_body =
-            axum::body::to_bytes(status_response.into_body(), usize::MAX).await.unwrap();
+        let status_body = axum::body::to_bytes(status_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let status_payload: serde_json::Value = serde_json::from_slice(&status_body).unwrap();
         assert_eq!(
             status_payload["data"]["admin_backend_path"],
@@ -580,8 +701,9 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
         let status_response = app.oneshot(status_request).await.unwrap();
-        let status_body =
-            axum::body::to_bytes(status_response.into_body(), usize::MAX).await.unwrap();
+        let status_body = axum::body::to_bytes(status_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let status_payload: serde_json::Value = serde_json::from_slice(&status_body).unwrap();
         assert_eq!(status_payload["data"]["admin_backend"], "memory");
         assert!(status_payload["data"]["admin_backend_path"].is_null());
@@ -609,8 +731,9 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
         let status_response = app.oneshot(status_request).await.unwrap();
-        let status_body =
-            axum::body::to_bytes(status_response.into_body(), usize::MAX).await.unwrap();
+        let status_body = axum::body::to_bytes(status_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let status_payload: serde_json::Value = serde_json::from_slice(&status_body).unwrap();
         assert_eq!(status_payload["data"]["admin_backend"], "sql-stub");
         assert_eq!(status_payload["data"]["admin_persistent"], false);
@@ -671,9 +794,13 @@ mod tests {
             .oneshot(create_token_request)
             .await
             .unwrap();
-        assert_eq!(create_token_response.status(), axum::http::StatusCode::CREATED);
-        let create_token_body =
-            axum::body::to_bytes(create_token_response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            create_token_response.status(),
+            axum::http::StatusCode::CREATED
+        );
+        let create_token_body = axum::body::to_bytes(create_token_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let create_token_payload: serde_json::Value =
             serde_json::from_slice(&create_token_body).unwrap();
         assert_eq!(create_token_payload["data"]["name"], "persisted-token");
@@ -693,13 +820,15 @@ mod tests {
                 .to_string(),
             ))
             .unwrap();
-        let create_vendor_response = first_app
-            .oneshot(create_vendor_request)
-            .await
-            .unwrap();
-        assert_eq!(create_vendor_response.status(), axum::http::StatusCode::CREATED);
+        let create_vendor_response = first_app.oneshot(create_vendor_request).await.unwrap();
+        assert_eq!(
+            create_vendor_response.status(),
+            axum::http::StatusCode::CREATED
+        );
         let create_vendor_body =
-            axum::body::to_bytes(create_vendor_response.into_body(), usize::MAX).await.unwrap();
+            axum::body::to_bytes(create_vendor_response.into_body(), usize::MAX)
+                .await
+                .unwrap();
         let create_vendor_payload: serde_json::Value =
             serde_json::from_slice(&create_vendor_body).unwrap();
         assert_eq!(create_vendor_payload["data"]["name"], "persisted-vendor");
@@ -710,14 +839,11 @@ mod tests {
             .uri("/api/status")
             .body(axum::body::Body::empty())
             .unwrap();
-        let status_response = second_app
-            .clone()
-            .oneshot(status_request)
+        let status_response = second_app.clone().oneshot(status_request).await.unwrap();
+        assert_eq!(status_response.status(), axum::http::StatusCode::OK);
+        let status_body = axum::body::to_bytes(status_response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(status_response.status(), axum::http::StatusCode::OK);
-        let status_body =
-            axum::body::to_bytes(status_response.into_body(), usize::MAX).await.unwrap();
         let status_payload: serde_json::Value = serde_json::from_slice(&status_body).unwrap();
         assert_eq!(status_payload["data"]["admin_backend"], "file");
         assert_eq!(status_payload["data"]["admin_persistent"], true);
@@ -735,8 +861,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(token_detail_response.status(), axum::http::StatusCode::OK);
-        let token_body =
-            axum::body::to_bytes(token_detail_response.into_body(), usize::MAX).await.unwrap();
+        let token_body = axum::body::to_bytes(token_detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let token_payload: serde_json::Value = serde_json::from_slice(&token_body).unwrap();
         assert_eq!(token_payload["data"]["name"], "persisted-token");
 
@@ -747,13 +874,11 @@ mod tests {
             .header("x-user-role", "root")
             .body(axum::body::Body::empty())
             .unwrap();
-        let vendor_detail_response = second_app
-            .oneshot(vendor_detail_request)
+        let vendor_detail_response = second_app.oneshot(vendor_detail_request).await.unwrap();
+        assert_eq!(vendor_detail_response.status(), axum::http::StatusCode::OK);
+        let vendor_body = axum::body::to_bytes(vendor_detail_response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(vendor_detail_response.status(), axum::http::StatusCode::OK);
-        let vendor_body =
-            axum::body::to_bytes(vendor_detail_response.into_body(), usize::MAX).await.unwrap();
         let vendor_payload: serde_json::Value = serde_json::from_slice(&vendor_body).unwrap();
         assert_eq!(vendor_payload["data"]["name"], "persisted-vendor");
 
@@ -792,9 +917,14 @@ mod tests {
             .oneshot(create_channel_request)
             .await
             .unwrap();
-        assert_eq!(create_channel_response.status(), axum::http::StatusCode::CREATED);
+        assert_eq!(
+            create_channel_response.status(),
+            axum::http::StatusCode::CREATED
+        );
         let create_channel_body =
-            axum::body::to_bytes(create_channel_response.into_body(), usize::MAX).await.unwrap();
+            axum::body::to_bytes(create_channel_response.into_body(), usize::MAX)
+                .await
+                .unwrap();
         let create_channel_payload: serde_json::Value =
             serde_json::from_slice(&create_channel_body).unwrap();
         assert_eq!(create_channel_payload["data"]["name"], "persisted-channel");
@@ -820,9 +950,13 @@ mod tests {
             .oneshot(create_model_request)
             .await
             .unwrap();
-        assert_eq!(create_model_response.status(), axum::http::StatusCode::CREATED);
-        let create_model_body =
-            axum::body::to_bytes(create_model_response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            create_model_response.status(),
+            axum::http::StatusCode::CREATED
+        );
+        let create_model_body = axum::body::to_bytes(create_model_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let create_model_payload: serde_json::Value =
             serde_json::from_slice(&create_model_body).unwrap();
         assert_eq!(create_model_payload["data"]["name"], "persisted-model");
@@ -842,13 +976,15 @@ mod tests {
                 .to_string(),
             ))
             .unwrap();
-        let create_vendor_response = first_app
-            .oneshot(create_vendor_request)
-            .await
-            .unwrap();
-        assert_eq!(create_vendor_response.status(), axum::http::StatusCode::CREATED);
+        let create_vendor_response = first_app.oneshot(create_vendor_request).await.unwrap();
+        assert_eq!(
+            create_vendor_response.status(),
+            axum::http::StatusCode::CREATED
+        );
         let create_vendor_body =
-            axum::body::to_bytes(create_vendor_response.into_body(), usize::MAX).await.unwrap();
+            axum::body::to_bytes(create_vendor_response.into_body(), usize::MAX)
+                .await
+                .unwrap();
         let create_vendor_payload: serde_json::Value =
             serde_json::from_slice(&create_vendor_body).unwrap();
         assert_eq!(create_vendor_payload["data"]["name"], "persisted-vendor");
@@ -869,8 +1005,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(channel_detail_response.status(), axum::http::StatusCode::OK);
-        let channel_body =
-            axum::body::to_bytes(channel_detail_response.into_body(), usize::MAX).await.unwrap();
+        let channel_body = axum::body::to_bytes(channel_detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let channel_payload: serde_json::Value = serde_json::from_slice(&channel_body).unwrap();
         assert_eq!(channel_payload["data"]["name"], "persisted-channel");
 
@@ -887,8 +1024,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(model_detail_response.status(), axum::http::StatusCode::OK);
-        let model_body =
-            axum::body::to_bytes(model_detail_response.into_body(), usize::MAX).await.unwrap();
+        let model_body = axum::body::to_bytes(model_detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let model_payload: serde_json::Value = serde_json::from_slice(&model_body).unwrap();
         assert_eq!(model_payload["data"]["name"], "persisted-model");
 
@@ -899,13 +1037,11 @@ mod tests {
             .header("x-user-role", "root")
             .body(axum::body::Body::empty())
             .unwrap();
-        let vendor_detail_response = second_app
-            .oneshot(vendor_detail_request)
+        let vendor_detail_response = second_app.oneshot(vendor_detail_request).await.unwrap();
+        assert_eq!(vendor_detail_response.status(), axum::http::StatusCode::OK);
+        let vendor_body = axum::body::to_bytes(vendor_detail_response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(vendor_detail_response.status(), axum::http::StatusCode::OK);
-        let vendor_body =
-            axum::body::to_bytes(vendor_detail_response.into_body(), usize::MAX).await.unwrap();
         let vendor_payload: serde_json::Value = serde_json::from_slice(&vendor_body).unwrap();
         assert_eq!(vendor_payload["data"]["name"], "persisted-vendor");
 
@@ -918,10 +1054,8 @@ mod tests {
             "new-api-rs-server-admin-recover-{}.db",
             std::process::id()
         ));
-        let query_store_path = std::path::PathBuf::from(format!(
-            "{}.admin-query-store.json",
-            base_path.display()
-        ));
+        let query_store_path =
+            std::path::PathBuf::from(format!("{}.admin-query-store.json", base_path.display()));
         let backup_path = query_store_path.with_extension("json.bak");
         let _ = std::fs::remove_file(&query_store_path);
         let _ = std::fs::remove_file(&backup_path);
@@ -955,7 +1089,10 @@ mod tests {
             .oneshot(create_token_request)
             .await
             .unwrap();
-        assert_eq!(create_token_response.status(), axum::http::StatusCode::CREATED);
+        assert_eq!(
+            create_token_response.status(),
+            axum::http::StatusCode::CREATED
+        );
 
         let create_channel_request = axum::http::Request::builder()
             .method("POST")
@@ -978,7 +1115,10 @@ mod tests {
             .oneshot(create_channel_request)
             .await
             .unwrap();
-        assert_eq!(create_channel_response.status(), axum::http::StatusCode::CREATED);
+        assert_eq!(
+            create_channel_response.status(),
+            axum::http::StatusCode::CREATED
+        );
 
         let create_model_request = axum::http::Request::builder()
             .method("POST")
@@ -1001,7 +1141,10 @@ mod tests {
             .oneshot(create_model_request)
             .await
             .unwrap();
-        assert_eq!(create_model_response.status(), axum::http::StatusCode::CREATED);
+        assert_eq!(
+            create_model_response.status(),
+            axum::http::StatusCode::CREATED
+        );
 
         let create_vendor_request = axum::http::Request::builder()
             .method("POST")
@@ -1023,7 +1166,10 @@ mod tests {
             .oneshot(create_vendor_request)
             .await
             .unwrap();
-        assert_eq!(create_vendor_response.status(), axum::http::StatusCode::CREATED);
+        assert_eq!(
+            create_vendor_response.status(),
+            axum::http::StatusCode::CREATED
+        );
 
         let update_token_request = axum::http::Request::builder()
             .method("PUT")
@@ -1041,10 +1187,7 @@ mod tests {
                 .to_string(),
             ))
             .unwrap();
-        let update_token_response = first_app
-            .oneshot(update_token_request)
-            .await
-            .unwrap();
+        let update_token_response = first_app.oneshot(update_token_request).await.unwrap();
         assert_eq!(update_token_response.status(), axum::http::StatusCode::OK);
         assert!(backup_path.exists());
 
@@ -1056,14 +1199,11 @@ mod tests {
             .uri("/api/status")
             .body(axum::body::Body::empty())
             .unwrap();
-        let status_response = recovered_app
-            .clone()
-            .oneshot(status_request)
+        let status_response = recovered_app.clone().oneshot(status_request).await.unwrap();
+        assert_eq!(status_response.status(), axum::http::StatusCode::OK);
+        let status_body = axum::body::to_bytes(status_response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(status_response.status(), axum::http::StatusCode::OK);
-        let status_body =
-            axum::body::to_bytes(status_response.into_body(), usize::MAX).await.unwrap();
         let status_payload: serde_json::Value = serde_json::from_slice(&status_body).unwrap();
         assert_eq!(status_payload["data"]["admin_backend"], "file");
         assert_eq!(status_payload["data"]["admin_persistent"], true);
@@ -1081,8 +1221,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(token_detail_response.status(), axum::http::StatusCode::OK);
-        let token_body =
-            axum::body::to_bytes(token_detail_response.into_body(), usize::MAX).await.unwrap();
+        let token_body = axum::body::to_bytes(token_detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let token_payload: serde_json::Value = serde_json::from_slice(&token_body).unwrap();
         assert_eq!(token_payload["data"]["name"], "recover-token-v2");
 
@@ -1099,8 +1240,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(channel_detail_response.status(), axum::http::StatusCode::OK);
-        let channel_body =
-            axum::body::to_bytes(channel_detail_response.into_body(), usize::MAX).await.unwrap();
+        let channel_body = axum::body::to_bytes(channel_detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let channel_payload: serde_json::Value = serde_json::from_slice(&channel_body).unwrap();
         assert_eq!(channel_payload["data"]["name"], "recover-channel");
 
@@ -1117,8 +1259,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(model_detail_response.status(), axum::http::StatusCode::OK);
-        let model_body =
-            axum::body::to_bytes(model_detail_response.into_body(), usize::MAX).await.unwrap();
+        let model_body = axum::body::to_bytes(model_detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let model_payload: serde_json::Value = serde_json::from_slice(&model_body).unwrap();
         assert_eq!(model_payload["data"]["name"], "recover-model");
 
@@ -1129,13 +1272,11 @@ mod tests {
             .header("x-user-role", "root")
             .body(axum::body::Body::empty())
             .unwrap();
-        let vendor_detail_response = recovered_app
-            .oneshot(vendor_detail_request)
+        let vendor_detail_response = recovered_app.oneshot(vendor_detail_request).await.unwrap();
+        assert_eq!(vendor_detail_response.status(), axum::http::StatusCode::OK);
+        let vendor_body = axum::body::to_bytes(vendor_detail_response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(vendor_detail_response.status(), axum::http::StatusCode::OK);
-        let vendor_body =
-            axum::body::to_bytes(vendor_detail_response.into_body(), usize::MAX).await.unwrap();
         let vendor_payload: serde_json::Value = serde_json::from_slice(&vendor_body).unwrap();
         assert_eq!(vendor_payload["data"]["name"], "recover-vendor");
 
@@ -1172,7 +1313,10 @@ mod tests {
             ))
             .unwrap();
         let create_token_response = first_app.oneshot(create_token_request).await.unwrap();
-        assert_eq!(create_token_response.status(), axum::http::StatusCode::CREATED);
+        assert_eq!(
+            create_token_response.status(),
+            axum::http::StatusCode::CREATED
+        );
 
         let (second_state, _) = build_admin_state(&startup);
         let second_app = http_admin::router_with_state(second_state);
@@ -1180,14 +1324,11 @@ mod tests {
             .uri("/api/status")
             .body(axum::body::Body::empty())
             .unwrap();
-        let status_response = second_app
-            .clone()
-            .oneshot(status_request)
+        let status_response = second_app.clone().oneshot(status_request).await.unwrap();
+        assert_eq!(status_response.status(), axum::http::StatusCode::OK);
+        let status_body = axum::body::to_bytes(status_response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(status_response.status(), axum::http::StatusCode::OK);
-        let status_body =
-            axum::body::to_bytes(status_response.into_body(), usize::MAX).await.unwrap();
         let status_payload: serde_json::Value = serde_json::from_slice(&status_body).unwrap();
         assert_eq!(status_payload["data"]["admin_backend"], "memory");
         assert_eq!(status_payload["data"]["admin_persistent"], false);

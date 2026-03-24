@@ -1,0 +1,26 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 1,
+        "name": "openai",
+        "description": "OpenAI"
+      },
+      {
+        "id": 2,
+        "name": "anthropic",
+        "description": "Anthropic"
+      },
+      {
+        "id": 3,
+        "name": "google",
+        "description": "Google"
+      }
+    ],
+    "total": 3,
+    "page": 0,
+    "page_size": 20
+  }
+}

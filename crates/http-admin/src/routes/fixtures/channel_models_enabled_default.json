@@ -1,0 +1,9 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": [
+    "gpt-4.1",
+    "claude-3-7-sonnet",
+    "gemini-2.5-pro"
+  ]
+}

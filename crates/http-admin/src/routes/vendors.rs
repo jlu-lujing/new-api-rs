@@ -3,7 +3,7 @@ use crate::admin_service::{AdminReadService, AdminWriteService};
 use crate::audit::append_admin_audit_log;
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     response::{IntoResponse, Response},
 };
@@ -22,6 +22,15 @@ pub(crate) struct VendorItem {
 pub(crate) struct VendorListData {
     items: Vec<VendorItem>,
     total: usize,
+    page: usize,
+    page_size: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct VendorListQuery {
+    keyword: Option<String>,
+    page: Option<usize>,
+    page_size: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,7 +40,10 @@ pub(crate) struct VendorMutation {
     description: Option<String>,
 }
 
-pub async fn list_vendors(State(state): State<AdminState>) -> Response {
+pub async fn list_vendors(
+    State(state): State<AdminState>,
+    Query(query): Query<VendorListQuery>,
+) -> Response {
     let vendors = match or_internal(
         AdminReadService.list_vendor_views(&state).await,
         "vendor repository failure",
@@ -39,15 +51,34 @@ pub async fn list_vendors(State(state): State<AdminState>) -> Response {
         Ok(vendors) => vendors,
         Err(response) => return response,
     };
-    let items = vendors.into_iter().map(VendorItem::from).collect::<Vec<_>>();
+    let page = query.page.unwrap_or(0);
+    let page_size = query.page_size.unwrap_or(20).max(1);
+    let mut items = vendors
+        .into_iter()
+        .filter(|vendor| {
+            query.keyword.as_ref().is_none_or(|keyword| {
+                vendor.name.contains(keyword)
+                    || vendor
+                        .description
+                        .as_ref()
+                        .is_some_and(|description| description.contains(keyword))
+            })
+        })
+        .map(VendorItem::from)
+        .collect::<Vec<_>>();
     let total = items.len();
-    ok(VendorListData { items, total }).into_response()
+    let start = page.saturating_mul(page_size);
+    items = items.into_iter().skip(start).take(page_size).collect();
+    ok(VendorListData {
+        items,
+        total,
+        page,
+        page_size,
+    })
+    .into_response()
 }
 
-pub async fn get_vendor(
-    State(state): State<AdminState>,
-    Path(vendor_id): Path<i64>,
-) -> Response {
+pub async fn get_vendor(State(state): State<AdminState>, Path(vendor_id): Path<i64>) -> Response {
     let vendor = match or_internal(
         AdminReadService.get_vendor_view(&state, vendor_id).await,
         "vendor repository failure",
@@ -62,23 +93,46 @@ pub async fn get_vendor(
     ok(VendorItem::from(vendor)).into_response()
 }
 
+pub async fn delete_vendor(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(vendor_id): Path<i64>,
+) -> Response {
+    let actor_name = actor_name(&headers);
+    let vendor = AdminWriteService
+        .delete_vendor(&state, actor_name, vendor_id)
+        .await;
+    let vendor = match or_internal(vendor, "vendor repository failure") {
+        Ok(vendor) => vendor,
+        Err(response) => return response,
+    };
+    let _vendor = match or_not_found(vendor, "vendor not found") {
+        Ok(vendor) => vendor,
+        Err(response) => return response,
+    };
+    ok(serde_json::json!({})).into_response()
+}
+
 pub async fn create_vendor(
     State(state): State<AdminState>,
     headers: HeaderMap,
     Json(body): Json<VendorMutation>,
 ) -> Response {
+    if body.name.trim().is_empty() {
+        return bad_request("供应商名称不能为空").into_response();
+    }
     let actor_name = actor_name(&headers);
     let vendor = AdminWriteService
-        .create_vendor(
-            &state,
-            actor_name,
-            body.name,
-            body.description,
-        )
+        .create_vendor(&state, actor_name, body.name, body.description)
         .await;
-    let vendor = match or_internal(vendor, "vendor repository failure") {
+    let vendor = match vendor {
         Ok(vendor) => vendor,
-        Err(response) => return response,
+        Err(message) if message == "供应商名称已存在" => {
+            return bad_request("供应商名称已存在").into_response();
+        }
+        Err(_) => {
+            return super::common::internal_error("vendor repository failure").into_response();
+        }
     };
     if state.db_pools.is_none() {
         append_admin_audit_log(
@@ -100,19 +154,21 @@ pub async fn update_vendor(
     let Some(id) = body.id else {
         return bad_request("vendor id is required").into_response();
     };
+    if body.name.trim().is_empty() {
+        return bad_request("供应商名称不能为空").into_response();
+    }
     let actor_name = actor_name(&headers);
     let vendor = AdminWriteService
-        .update_vendor(
-            &state,
-            actor_name,
-            id,
-            body.name,
-            body.description,
-        )
+        .update_vendor(&state, actor_name, id, body.name, body.description)
         .await;
-    let vendor = match or_internal(vendor, "vendor repository failure") {
+    let vendor = match vendor {
         Ok(vendor) => vendor,
-        Err(response) => return response,
+        Err(message) if message == "供应商名称已存在" => {
+            return bad_request("供应商名称已存在").into_response();
+        }
+        Err(_) => {
+            return super::common::internal_error("vendor repository failure").into_response();
+        }
     };
     let vendor = match or_not_found(vendor, "vendor not found") {
         Ok(vendor) => vendor,
@@ -129,7 +185,10 @@ pub async fn update_vendor(
     }
     (
         axum::http::StatusCode::OK,
-        Json(ApiEnvelope::with_message("updated", VendorItem::from(vendor))),
+        Json(ApiEnvelope::with_message(
+            "updated",
+            VendorItem::from(vendor),
+        )),
     )
         .into_response()
 }
@@ -259,9 +318,53 @@ mod tests {
             .unwrap();
         let detail_response = app.oneshot(detail_request).await.unwrap();
         assert_eq!(detail_response.status(), StatusCode::OK);
-        let body = to_bytes(detail_response.into_body(), usize::MAX).await.unwrap();
+        let body = to_bytes(detail_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let payload: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["data"]["name"], "deepseek-ai");
+    }
+
+    #[tokio::test]
+    async fn create_and_update_vendor_routes_reject_duplicate_names() {
+        let app = router_with_state(AdminState::new());
+
+        let create_request = Request::builder()
+            .method("POST")
+            .uri("/api/vendors")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "openai",
+                    "description": "Duplicate"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let create_response = app.clone().oneshot(create_request).await.unwrap();
+        assert_eq!(create_response.status(), StatusCode::BAD_REQUEST);
+
+        let update_request = Request::builder()
+            .method("PUT")
+            .uri("/api/vendors")
+            .header("x-user-id", "1")
+            .header("x-user-name", "root")
+            .header("x-user-role", "root")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": 2,
+                    "name": "openai",
+                    "description": "Duplicate"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let update_response = app.oneshot(update_request).await.unwrap();
+        assert_eq!(update_response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[derive(Clone, Default)]
@@ -269,7 +372,11 @@ mod tests {
 
     #[async_trait]
     impl VendorRepository for FailingVendorRepo {
-        async fn list_vendors(&self, _limit: usize, _offset: usize) -> Result<Vec<VendorMeta>, String> {
+        async fn list_vendors(
+            &self,
+            _limit: usize,
+            _offset: usize,
+        ) -> Result<Vec<VendorMeta>, String> {
             Err("boom".into())
         }
 

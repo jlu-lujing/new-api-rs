@@ -11,6 +11,7 @@ async-trait.workspace = true
 axum.workspace = true
 tokio.workspace = true
 domain-channel = { path = "../../crates/domain-channel" }
+domain-billing = { path = "../../crates/domain-billing" }
 domain-relay = { path = "../../crates/domain-relay" }
 http-admin = { path = "../../crates/http-admin" }
 http-relay = { path = "../../crates/http-relay" }

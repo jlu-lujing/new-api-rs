@@ -1,0 +1,47 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "id": 1000,
+    "username": "root",
+    "display_name": "Root",
+    "role": 100,
+    "status": 1,
+    "email": "root@example.com",
+    "github_id": "gh_root_1",
+    "discord_id": "discord_root_1",
+    "oidc_id": "oidc_root_1",
+    "wechat_id": "wechat_root_1",
+    "telegram_id": "telegram_root_1",
+    "group": "default",
+    "quota": 5000,
+    "used_quota": 2048,
+    "request_count": 88,
+    "aff_code": "AFFROOT",
+    "aff_count": 3,
+    "aff_quota": 120,
+    "aff_history_quota": 360,
+    "inviter_id": 0,
+    "stripe_customer": "cus_root_001",
+    "linux_do_id": "linuxdo_root_1",
+    "permissions": [
+      "dashboard.view",
+      "token.manage",
+      "channel.manage",
+      "pricing.view",
+      "root.manage"
+    ],
+    "sidebar_modules": [
+      "dashboard",
+      "setting",
+      "channel",
+      "token",
+      "pricing"
+    ],
+    "setting": {
+      "theme": "dark",
+      "language": "zh-CN",
+      "notifications": false
+    }
+  }
+}

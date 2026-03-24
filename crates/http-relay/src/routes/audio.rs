@@ -69,18 +69,23 @@ mod tests {
         body::Body,
         http::{Request, StatusCode},
     };
+    use serde_json::Value;
     use tower::ServiceExt;
 
     #[tokio::test]
     async fn audio_routes_return_success() {
         let app = crate::router_with_state(support::test_state());
-        for (path, body) in [
+        for (path, model, expected_operation, body) in [
             (
                 "/v1/audio/transcriptions",
+                "gpt-4o-mini-transcribe",
+                "audiotranscription",
                 serde_json::json!({"model":"gpt-4o-mini-transcribe","input":"hello"}).to_string(),
             ),
             (
                 "/v1/audio/speech",
+                "gpt-4o-mini-tts",
+                "audiospeech",
                 serde_json::json!({"model":"gpt-4o-mini-tts","input":"hello"}).to_string(),
             ),
         ] {
@@ -93,6 +98,40 @@ mod tests {
                 .unwrap();
             let response = app.clone().oneshot(request).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers().get("x-relay-route").unwrap(), path);
+            assert_eq!(
+                response.headers().get("x-provider-kind").unwrap(),
+                "openai_compatible"
+            );
+            assert_eq!(
+                response.headers().get("x-newapi-operation").unwrap(),
+                expected_operation
+            );
+            assert_eq!(
+                response.headers().get("x-newapi-model-requested").unwrap(),
+                model
+            );
+            assert_eq!(
+                response.headers().get("x-newapi-model-upstream").unwrap(),
+                model
+            );
+            assert!(response.headers().get("x-provider-request-id").is_some());
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            if path == "/v1/audio/transcriptions" {
+                assert_eq!(payload["language"], "en");
+                assert_eq!(payload["text"], "transcribed: hello");
+            } else {
+                assert_eq!(payload["object"], "audio.speech");
+                assert_eq!(payload["format"], "mp3");
+                assert_eq!(payload["text"], "hello");
+                assert_eq!(
+                    payload["url"],
+                    "https://primary.invalid/audio/gpt-4o-mini-tts.mp3"
+                );
+            }
         }
     }
 }

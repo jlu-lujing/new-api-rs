@@ -1,79 +1,43 @@
-# Task Plan
+# Rust Rewrite Completion Plan
 
 ## Goal
 
-Turn `new-api-rs` from a partial Rust rewrite into a progressively shippable backend with:
+Bring the Rust workspace to a verifiable "rewrite complete" state against the local Go reference by closing the highest-value behavior gaps first, not just route-shape gaps.
 
-1. architecture documentation aligned with the current codebase and upstream target behavior
-2. a development roadmap with executable milestones and binary acceptance criteria
-3. implementation work executed in the highest-value order until the Rust backend reaches practical parity across the core gateway path
+## Completion Definition
 
-## Default Interpretation
+The rewrite is only considered complete when all of the following are true:
 
-Interpret “完全实现这个 rust 版本开发” as:
+1. Core relay/provider paths are no longer primarily skeleton/stub implementations.
+2. Replacement-critical admin and self-service flows are behaviorally implemented, not only compatibility-shaped.
+3. Background integration flows that the Rust code claims to support have real execution semantics.
+4. Workspace tests and build pass after each completion batch.
+5. Each completed slice has direct manual QA evidence.
 
-- fully implement the **core backend parity path first**
-- preserve the existing multi-crate architecture
-- expand from the running relay + admin skeleton into a production-shaped backend
-- prefer incremental, verified milestones over speculative broad rewrites
+## Phases
 
-This avoids fake completeness while still executing the full requested development effort.
+- [in_progress] Phase 1: Build the exact parity map and choose the first completion batch.
+- [pending] Phase 2: Finish the highest-value provider/relay behavior batch.
+- [pending] Phase 3: Finish the highest-value integration/persistence behavior batch.
+- [pending] Phase 4: Close remaining replacement-critical compatibility gaps.
+- [pending] Phase 5: Run full verification and summarize any explicit blockers.
 
 ## Acceptance Criteria
 
-### Documentation
-- [ ] `docs/architecture.md` describes current architecture, target architecture, request flow, persistence strategy, worker model, and parity boundaries.
-- [ ] `docs/development-roadmap.md` defines milestone order, scope, and binary definition-of-done items.
+- A prioritized backlog exists with exact file-path evidence from Rust and Go.
+- The first implementation batch is selected based on replacement value and verification cost.
+- Every implementation batch has: failing test first, passing tests after, manual QA output, and build/test evidence.
+- No batch broadens scope beyond the current prioritized slice.
 
-### Core implementation track
-- [ ] Relay path supports concrete end-to-end execution for the primary OpenAI-compatible path.
-- [ ] Relay routing state is no longer limited to a hardcoded stub channel snapshot path.
-- [ ] Channel selection behavior is driven by repository-backed state and runtime config.
-- [ ] Billing reserve/settle/refund flow is integrated into relay execution.
-- [ ] Admin state is backed by a stronger persistence seam than ad hoc seeded-only behavior.
-- [ ] Runtime status and configuration observability remain working.
+## QA Strategy
 
-### Verification
-- [ ] Modified files pass `lsp_diagnostics`.
-- [ ] Relevant tests/build commands pass.
-- [ ] Each implemented feature receives manual QA with observed output.
+- Route/API changes: call the endpoint or route-level test and inspect the payload.
+- Provider changes: execute the relevant crate tests and, when applicable, hit the route path that exercises the provider.
+- Integration/background changes: run focused tests plus a manual scenario that produces observable output.
+- Always run `cargo test` and `cargo build` before claiming completion of a batch.
 
-## Execution Phases
+## Notes
 
-### Phase 1 — Plan and documentation
-- [in_progress] Record findings and execution log
-- [pending] Strengthen architecture document
-- [pending] Strengthen development roadmap
-
-### Phase 2 — Parity gap confirmation
-- [pending] Collect prioritized parity gaps from local Rust code
-- [pending] Convert upstream reference behavior into a Rust implementation checklist
-
-### Phase 3 — Core relay hardening
-- [pending] Replace stub-only relay channel path with repository-backed selection path
-- [pending] Make relay execution use stronger billing lifecycle integration
-- [pending] Verify primary relay endpoints manually
-
-### Phase 4 — Persistence hardening
-- [pending] Improve admin/query persistence seams toward practical durability
-- [pending] Verify status/config/backend reporting manually
-
-### Phase 5 — Provider and control-plane expansion
-- [pending] Expand provider fidelity where current adapters are shallow
-- [pending] Close the highest-value admin/control-plane gaps
-
-## Risk Log
-
-| Risk | Status | Mitigation |
-|---|---|---|
-| Request scope is broader than one edit cycle | active | Execute in milestones with binary acceptance criteria |
-| Upstream parity is large and uneven | active | Prioritize gateway core before peripheral task/media features |
-| Persistence backend is still transitional | active | Harden seams first, then deepen backend implementation |
-| Metis analysis unavailable due to external API key error | logged | Continue using direct repo evidence and existing upstream analysis |
-
-## Verification Commands
-
-- `cargo test`
-- targeted `cargo test -p <crate>` where appropriate
-- `lsp_diagnostics` on edited files
-- manual endpoint/status testing using the running server
+- Local Go reference root is `reference/new-api-go`.
+- Current repo docs already indicate the project is beyond skeleton stage but still partial.
+- Deep-search agents are collecting the exact parity map and batching strategy.

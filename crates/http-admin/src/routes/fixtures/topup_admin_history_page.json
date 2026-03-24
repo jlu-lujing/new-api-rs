@@ -1,0 +1,35 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 1,
+        "user_id": 1000,
+        "username": "root",
+        "amount": 100,
+        "money": 9.99,
+        "status": "success",
+        "payment_method": "stripe",
+        "trade_no": "topup-1",
+        "create_time": 1710000000,
+        "complete_time": 1710000060
+      },
+      {
+        "id": 2,
+        "user_id": 1,
+        "username": "admin",
+        "amount": 200,
+        "money": 19.99,
+        "status": "pending",
+        "payment_method": "epay",
+        "trade_no": "topup-2",
+        "create_time": 1710000100,
+        "complete_time": null
+      }
+    ],
+    "total": 2,
+    "page": 0,
+    "page_size": 20
+  }
+}

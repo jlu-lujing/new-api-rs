@@ -1,0 +1,38 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "id": 1,
+    "type": 0,
+    "name": "openai-primary",
+    "key": "sk-channel-openai",
+    "openai_organization": "org-openai-main",
+    "test_model": "gpt-4.1",
+    "group": "default",
+    "status": "enabled",
+    "models": [
+      "gpt-4.1",
+      "gpt-4o"
+    ],
+    "weight": 100,
+    "priority": 10,
+    "created_time": 1710000000,
+    "base_url": "https://api.openai.example",
+    "balance": 12.5,
+    "balance_updated_time": 1710000400,
+    "used_quota": 512,
+    "test_time": 1710000450,
+    "response_time": 1200,
+    "auto_ban": 1,
+    "model_mapping": "{\"gpt-4o\":\"gpt-4o-2024-08-06\"}",
+    "status_code_mapping": "{\"429\":503}",
+    "other_info": "{\"region\":\"us-east-1\"}",
+    "setting": "{\"proxy\":\"direct\"}",
+    "settings": "{\"allow_service_tier\":true}",
+    "channel_info": {},
+    "param_override": "{\"temperature\":0.2}",
+    "header_override": "{\"x-env\":\"prod\"}",
+    "remark": "primary production channel",
+    "tag": "primary"
+  }
+}

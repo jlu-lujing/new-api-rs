@@ -1,0 +1,112 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "request_id": "req-admin-2",
+        "user_id": 1000,
+        "username": "root",
+        "user_subscription_id": 1,
+        "plan_id": 1,
+        "plan_name": "basic",
+        "amount": 6,
+        "amount_total": 100,
+        "amount_used": 11,
+        "created_time": 1710003600,
+        "status": "settled",
+        "settled_amount": 6,
+        "finalized_time": 1710007200,
+        "anomaly_flags": []
+      },
+      {
+        "request_id": "req-admin-1",
+        "user_id": 1000,
+        "username": "root",
+        "user_subscription_id": 1,
+        "plan_id": 1,
+        "plan_name": "basic",
+        "amount": 5,
+        "amount_total": 100,
+        "amount_used": 11,
+        "created_time": 1710000000,
+        "status": "reserved",
+        "settled_amount": null,
+        "finalized_time": null,
+        "anomaly_flags": [
+          "stale_reserved"
+        ]
+      }
+    ],
+    "total": 2,
+    "page": 0,
+    "page_size": 10,
+    "counts_by_status": {
+      "reserved": 1,
+      "settled": 1
+    },
+    "amounts_by_status": {
+      "reserved": 5,
+      "settled": 6
+    },
+    "counts_by_user": {
+      "root": 2
+    },
+    "counts_by_plan": {
+      "basic": 2
+    },
+    "amounts_by_user": {
+      "root": 11
+    },
+    "amounts_by_plan": {
+      "basic": 11
+    },
+    "counts_by_created_day": {
+      "1709942400": 2
+    },
+    "amounts_by_created_day": {
+      "1709942400": 11
+    },
+    "status_counts_by_created_day": {
+      "1709942400": {
+        "reserved": 1,
+        "settled": 1
+      }
+    },
+    "status_amounts_by_created_day": {
+      "1709942400": {
+        "reserved": 5,
+        "settled": 6
+      }
+    },
+    "counts_by_finalized_day": {
+      "1709942400": 1
+    },
+    "amounts_by_finalized_day": {
+      "1709942400": 6
+    },
+    "status_counts_by_finalized_day": {
+      "1709942400": {
+        "settled": 1
+      }
+    },
+    "status_amounts_by_finalized_day": {
+      "1709942400": {
+        "settled": 6
+      }
+    },
+    "counts_by_anomaly": {
+      "stale_reserved": 1
+    },
+    "amounts_by_anomaly": {
+      "stale_reserved": 5
+    },
+    "anomalous_total": 1,
+    "total_amount": 11,
+    "settled_amount_total": 6,
+    "oldest_created_time": 1710000000,
+    "newest_created_time": 1710003600,
+    "oldest_finalized_time": 1710007200,
+    "newest_finalized_time": 1710007200
+  }
+}

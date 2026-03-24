@@ -1,0 +1,52 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 1,
+        "user_id": 1000,
+        "name": "default-token",
+        "key": "sk-default",
+        "group": "default",
+        "status": "enabled",
+        "created_time": 1710000000,
+        "accessed_time": 1710000100,
+        "expired_time": -1,
+        "remain_quota": 5000,
+        "unlimited_quota": false,
+        "model_limits_enabled": true,
+        "model_limits": [
+          "gpt-4.1",
+          "gpt-4o"
+        ],
+        "used_quota": 42,
+        "cross_group_retry": false,
+        "allowed_ips": [
+          "127.0.0.1"
+        ]
+      },
+      {
+        "id": 2,
+        "user_id": 1,
+        "name": "fallback-token",
+        "key": "sk-fallback",
+        "group": "fallback",
+        "status": "enabled",
+        "created_time": 1710000200,
+        "accessed_time": 1710000300,
+        "expired_time": -1,
+        "remain_quota": 1000,
+        "unlimited_quota": false,
+        "model_limits_enabled": false,
+        "model_limits": [],
+        "used_quota": 18,
+        "cross_group_retry": true,
+        "allowed_ips": []
+      }
+    ],
+    "page": 0,
+    "total": 2,
+    "page_size": 20
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "billing_preference": "subscription_first",
+    "subscriptions": [
+      {
+        "subscription": {
+          "id": 0,
+          "user_id": 0,
+          "plan_id": 1,
+          "cycle": "monthly",
+          "status": "active",
+          "amount_total": 100,
+          "amount_used": 0,
+          "start_time": 0,
+          "end_time": null,
+          "source": "purchase"
+        }
+      }
+    ],
+    "all_subscriptions": [
+      {
+        "subscription": {
+          "id": 0,
+          "user_id": 0,
+          "plan_id": 1,
+          "cycle": "monthly",
+          "status": "active",
+          "amount_total": 100,
+          "amount_used": 0,
+          "start_time": 0,
+          "end_time": null,
+          "source": "purchase"
+        }
+      }
+    ],
+    "subscription": {
+      "active": true,
+      "cycle": "monthly",
+      "state": "active",
+      "amount_total": 100,
+      "amount_used": 0,
+      "start_time": 0,
+      "end_time": null,
+      "plan": {
+        "id": 1,
+        "name": "basic",
+        "subtitle": "Starter plan",
+        "quota_amount": 100,
+        "price_amount": 9.99,
+        "currency": "USD",
+        "duration_unit": "month",
+        "duration_value": 1,
+        "custom_seconds": 0,
+        "sort_order": 100,
+        "stripe_price_id": "price_basic",
+        "creem_product_id": "creem_basic",
+        "max_purchase_per_user": 1,
+        "upgrade_group": "default",
+        "quota_reset_period": "monthly",
+        "quota_reset_custom_seconds": 0,
+        "created_at": 1710000000,
+        "updated_at": 1710000300,
+        "status": "active"
+      }
+    }
+  }
+}

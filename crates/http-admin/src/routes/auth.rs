@@ -56,3 +56,16 @@ pub async fn require_admin(headers: HeaderMap, req: Request<Body>, next: Next) -
         unauthorized("admin role required")
     }
 }
+
+pub async fn require_root(headers: HeaderMap, req: Request<Body>, next: Next) -> Response {
+    let Some(session) = session_from_headers(&headers) else {
+        return unauthorized("root session required");
+    };
+    let service = AuthzService;
+    let ctx = AuthzContext::from_session(&session);
+    if service.authorize_min_role(ctx, Role::Root).allowed {
+        next.run(req).await
+    } else {
+        unauthorized("root role required")
+    }
+}

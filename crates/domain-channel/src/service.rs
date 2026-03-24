@@ -62,8 +62,8 @@ impl ChannelSelectionService {
             .map(|snapshot| SelectedChannel {
                 selected_group: Self::infer_selected_group(policy, snapshot),
                 snapshot: snapshot.clone(),
-                concrete_key: snapshot.credentials.first().cloned(),
-                key_index: if snapshot.credentials.is_empty() { None } else { Some(0) },
+                concrete_key: snapshot.primary_credential(),
+                key_index: snapshot.primary_key_index(),
                 selected_by_affinity: false,
             });
 
@@ -300,6 +300,7 @@ mod tests {
             priority,
             weight,
             base_url: None,
+            credentials: Vec::new(),
             credential: None,
         }
     }

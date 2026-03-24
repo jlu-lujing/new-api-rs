@@ -2,58 +2,20 @@
 
 ## Summary
 
-`new-api-rust` is the Rust backend rewrite of a unified AI gateway and admin platform.
+`new-api-rust` is designed as a layered Rust workspace for a unified AI gateway backend. The core architectural idea is to keep business rules independent from HTTP, infrastructure, and vendor implementations.
 
-The system is intentionally organized as a multi-crate workspace so the core gateway rules remain
-independent from HTTP delivery, storage details, and vendor-specific protocol code. The main design
-goal is to preserve the upstream product shape while making the runtime more explicit, testable, and
- maintainable in Rust.
+The project is now intended to stand on its own as the primary Rust codebase. The original Go
+backend is treated as a reference implementation for behavior parity and migration guidance, not as
+the runtime root of this repository.
 
-The target backend must support four coupled responsibilities:
-
-1. relay multiple AI protocol families through a single backend
-2. route requests across channels using model, group, priority, weight, affinity, and retry policy
-3. enforce token and policy boundaries while tracking billing/quota lifecycle
-4. expose an administrative control plane for operating channels, tokens, models, vendors, users, options, logs, and system state
-
-## Request Flow
-
-The intended relay request path is:
+The intended request path is:
 
 1. an external client calls a relay endpoint
 2. the HTTP layer authenticates the request and builds request context
-3. runtime-backed repositories load token, channel, and model state
-4. domain services resolve policy, channel selection, retry strategy, and billing decisions
-5. the relay layer builds a normalized provider request
-6. a provider adapter invokes the selected upstream vendor
-7. the system converts the provider result into relay outcome, usage, audit, and billing state
-8. the HTTP layer returns a protocol-compatible response shape
-
-The intended admin request path is:
-
-1. an operator or authenticated user calls an admin endpoint
-2. the HTTP layer resolves admin state and request identity
-3. repository-backed services load or mutate managed resources
-4. write paths emit audit-style log entries into admin state
-5. the route returns a control-plane response and runtime metadata where relevant
-
-## Current Runtime Composition
-
-The running server composes through `apps/server`:
-
-- `main.rs` builds the application, initializes runtime state, spawns workers, and serves axum
-- `bootstrap.rs` owns worker planning, router composition, and startup orchestration
-- `app.rs` wires the provider registry, relay route state, admin state, config store, and background services
-
-At startup, the server currently builds:
-
-- a `ConfigStore` containing startup and runtime configuration
-- relay routes with explicit provider registry and cache-backed state
-- admin routes with an injected `AdminState`
-- a worker runtime for snapshot refresh, runtime reload, Codex credential refresh, and Codex usage sync
-
-This already gives the repository a realistic runtime shape even though parts of persistence and
-provider depth are still transitional.
+3. domain services resolve policy, channel, retry, and billing decisions
+4. the relay layer builds a normalized provider request
+5. a provider adapter invokes the selected upstream vendor
+6. the system converts the result into relay outcome, usage, and billing state
 
 ## Crate Families
 
@@ -181,9 +143,9 @@ Administrative endpoints such as:
 - options and logs
 
 The current admin path is repository-backed. The default server composition injects an `AdminState`
-that uses DB-backed seams for token, channel, model, vendor, user, and subscription repositories.
-Those DB-backed repositories currently sit on top of `infra-db` query backends, with the default
-server runtime using a file-backed query store derived from startup configuration.
+that uses DB-backed seams for token, channel, model, and vendor repositories. Those DB-backed
+repositories currently sit on top of `infra-db` query backends, with the default server runtime
+using a file-backed query store derived from startup configuration.
 
 The admin status route also surfaces backend metadata, including backend label, persistence flag,
 and the resolved file-backed storage path when applicable.
@@ -230,10 +192,6 @@ Infrastructure concerns.
 - query backend abstraction for swapping storage implementations without changing higher-level repos
 - pool-backed in-memory transaction runner support for transaction-scoped read/write tests
 
-Current reality: `infra-db` is still a persistence seam rather than a true production SQL driver.
-It is already strong enough to support repository-backed state and backend selection, but it is not
-yet the final persistence layer for full parity with the upstream backend.
-
 #### `infra-queue`
 
 - worker registry and runner support
@@ -262,6 +220,30 @@ Final composition layer:
 The current startup flow explicitly selects the admin query backend from startup config and builds
 admin state from either a `memory`, `file`, or `sql-stub` DB seam.
 
+## Reference Boundary
+
+This repository should now be understood as:
+
+- Rust workspace root: `new-api-rs`
+- Go reference source: `reference/new-api-go`
+
+That means the Go codebase is no longer the project root and should not define the structure of the
+Rust workspace. Instead:
+
+- Rust crates define the production architecture
+- Go packages act as reference material for feature parity and migration validation
+- module correspondence is a capability mapping, not a one-to-one file translation
+
+In practice, a single Go package often maps onto multiple Rust layers:
+
+- HTTP route surface
+- domain contract
+- repository seam
+- infrastructure implementation
+- final application wiring
+
+This separation is intentional and should be preserved.
+
 ## Dependency Direction
 
 The intended dependency direction is:
@@ -277,50 +259,41 @@ The intended dependency direction is:
 
 In practice some infra crates can be developed earlier, but domain code should remain independent from HTTP and app wiring.
 
-## Parity Boundaries
+## Current Execution Priority
 
-The upstream Go backend is not just a thin OpenAI proxy. It is a coupled system made of:
+Although the dependency direction above remains correct, the repository is now past the earliest
+bootstrap phase. As a result, execution priority should be based on replacement risk and feature
+parity, not only on dependency depth.
 
-- protocol-compatible relay APIs across multiple provider families
-- channel routing and health management
-- token identity and policy enforcement
-- billing/quota reservation, settlement, and refund
-- admin/control-plane APIs
-- background synchronization workers
+Current priority order is:
 
-Rust parity therefore means more than matching route names. It requires preserving the request
-state machine around auth, selection, retry, provider shaping, billing, and admin operability.
+1. `http-admin`
+2. `domain-subscription`
+3. `domain-billing`
+4. `infra-db`
+5. `http-relay`
+6. `domain-relay`
+7. `domain-channel`
+8. `integration-codex`
+9. `domain-task`
+10. `apps/server`
+
+These areas now drive the highest-value work because they determine whether the Rust backend can
+replace the Go backend for real operator workflows, quota consistency, subscription lifecycle, and
+background orchestration.
 
 ## Current State
 
-The architecture is already visible in the repository, and several areas have progressed beyond pure
-scaffolding:
+The architecture is already visible in the repository, but many implementations are still placeholders:
 
-- the main relay routes use pass-through JSON request execution for major API families
-- admin token, channel, model, vendor, user, and informational views are repository-backed
+- the main relay routes use pass-through JSON request execution
+- admin token, channel, model, and vendor flows are repository-backed
 - admin token and channel resources already support create/update behavior on the DB-backed seam
-- admin model and vendor resources expose list/detail and save behavior against the current seam
+- admin model and vendor resources expose list/detail routes backed by repository state
 - admin's default runtime path now goes through file-backed DB seam repositories
-- `infra-db` supports multiple query backend implementations including `memory`, `file`, and `sql-stub`
-- background workers are modeled and scheduled through explicit worker descriptors
-- provider adapters are registered in the runtime and callable through the provider registry
+- `infra-db` still does not use a real SQL driver, but it now supports multiple query backend
+  implementations including `memory`, `file`, and `sql-stub`
+- queue integration is still not central to the running path
+- provider adapters are present, but platform depth still varies by vendor
 
-The largest remaining architectural gaps are:
-
-- relay routing still relies on a stub channel source in the default app wiring path
-- billing lifecycle parity is not yet fully integrated through real relay execution decisions
-- persistence is still transitional and not yet backed by a production-grade SQL implementation
-- provider depth still varies by vendor family
-- asynchronous task and queue-backed runtime paths are not yet central to the running service
-
-That is the expected focus of the next implementation phases.
-
-## Immediate Development Priorities
-
-The next implementation steps should follow this order:
-
-1. strengthen documentation and milestone definitions
-2. replace stub-only relay routing inputs with repository-backed runtime state
-3. integrate stronger billing lifecycle behavior into relay execution
-4. harden persistence seams and admin durability
-5. expand provider fidelity and deeper control-plane coverage
+That is expected for the current phase of the rewrite.

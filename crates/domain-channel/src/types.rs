@@ -13,6 +13,8 @@ pub struct ChannelSnapshot {
     pub base_url: Option<String>,
     #[serde(default)]
     pub credentials: Vec<String>,
+    #[serde(default)]
+    pub credential: Option<String>,
 }
 
 impl ChannelSnapshot {
@@ -22,6 +24,21 @@ impl ChannelSnapshot {
 
     pub fn belongs_to_group(&self, group: &str) -> bool {
         self.groups.iter().any(|candidate| candidate == group)
+    }
+
+    pub fn primary_credential(&self) -> Option<String> {
+        self.credentials
+            .first()
+            .cloned()
+            .or_else(|| self.credential.clone())
+    }
+
+    pub fn primary_key_index(&self) -> Option<usize> {
+        if self.credentials.is_empty() {
+            None
+        } else {
+            Some(0)
+        }
     }
 }
 
@@ -81,6 +98,7 @@ mod tests {
             weight: 100,
             base_url: Some("https://example.invalid".into()),
             credentials: vec!["cred-example".into()],
+            credential: Some("cred-example".into()),
         }
     }
 

@@ -1,0 +1,50 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "id": 2,
+        "type": 1,
+        "name": "anthropic-fallback",
+        "key": "sk-channel-anthropic",
+        "openai_organization": "",
+        "test_model": "claude-3-7-sonnet",
+        "group": "fallback",
+        "status": "enabled",
+        "models": [
+          "claude-3-7-sonnet"
+        ],
+        "weight": 80,
+        "priority": 5,
+        "created_time": 1710000200,
+        "base_url": "https://api.anthropic.example",
+        "balance": 0.0,
+        "balance_updated_time": 1710000500,
+        "used_quota": 128,
+        "test_time": 1710000550,
+        "response_time": 900,
+        "auto_ban": 1,
+        "model_mapping": "{}",
+        "status_code_mapping": "{\"529\":503}",
+        "other_info": "{\"region\":\"fallback\"}",
+        "setting": "{\"proxy\":\"fallback\"}",
+        "settings": "{\"claude_beta_query\":false}",
+        "channel_info": {
+          "is_multi_key": true,
+          "multi_key_mode": "random"
+        },
+        "param_override": "{}",
+        "header_override": "{\"x-env\":\"fallback\"}",
+        "remark": "fallback channel",
+        "tag": "fallback"
+      }
+    ],
+    "page": 0,
+    "total": 1,
+    "page_size": 20,
+    "type_counts": {
+      "1": 1
+    }
+  }
+}

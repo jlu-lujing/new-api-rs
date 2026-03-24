@@ -222,17 +222,14 @@ mod tests {
 
     #[test]
     fn parses_admin_query_backend() {
-        let config = StartupConfig::from_env([
-            ("ADMIN_QUERY_BACKEND".to_string(), "memory".to_string()),
-        ])
-        .unwrap();
+        let config =
+            StartupConfig::from_env([("ADMIN_QUERY_BACKEND".to_string(), "memory".to_string())])
+                .unwrap();
         assert_eq!(config.admin_query_backend, AdminQueryBackend::Memory);
 
-        let config = StartupConfig::from_env([(
-            "ADMIN_QUERY_BACKEND".to_string(),
-            "sql-stub".to_string(),
-        )])
-        .unwrap();
+        let config =
+            StartupConfig::from_env([("ADMIN_QUERY_BACKEND".to_string(), "sql-stub".to_string())])
+                .unwrap();
         assert_eq!(config.admin_query_backend, AdminQueryBackend::SqlStub);
     }
 

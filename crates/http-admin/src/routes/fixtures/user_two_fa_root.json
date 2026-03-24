@@ -1,0 +1,9 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "enabled": true,
+    "locked": false,
+    "backup_codes_remaining": 6
+  }
+}

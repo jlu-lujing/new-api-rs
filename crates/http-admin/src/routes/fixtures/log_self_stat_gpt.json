@@ -1,0 +1,9 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "quota": 42,
+    "rpm": 1,
+    "tpm": 42
+  }
+}

@@ -1,8 +1,8 @@
 use crate::AdminState;
 use crate::admin_service::{AdminReadService, AdminWriteService};
 use crate::audit::append_admin_audit_log;
-use axum::extract::State;
 use axum::Json;
+use axum::extract::State;
 use axum::http::HeaderMap;
 use serde::Serialize;
 
@@ -26,7 +26,10 @@ pub(crate) struct AboutData {
 }
 
 pub async fn setup(State(state): State<AdminState>) -> Json<ApiEnvelope<SetupData>> {
-    let options = AdminReadService.options_map(&state).await.unwrap_or_default();
+    let options = AdminReadService
+        .options_map(&state)
+        .await
+        .unwrap_or_default();
     Json(ApiEnvelope::ok(SetupData {
         version: env!("CARGO_PKG_VERSION").to_string(),
         initialized: options
@@ -41,7 +44,10 @@ pub async fn setup_post(
     headers: HeaderMap,
 ) -> Json<ApiEnvelope<SetupData>> {
     let mut options = state.option_repo.list_options().await.unwrap_or_default();
-    if let Some(record) = options.iter_mut().find(|record| record.key == "Initialized") {
+    if let Some(record) = options
+        .iter_mut()
+        .find(|record| record.key == "Initialized")
+    {
         record.value = "true".to_string();
     } else {
         options.push(crate::repository::AdminOptionRecord {
@@ -72,18 +78,22 @@ pub async fn setup_post(
 }
 
 pub async fn notice(State(state): State<AdminState>) -> Json<ApiEnvelope<NoticeData>> {
-    let options = AdminReadService.options_map(&state).await.unwrap_or_default();
+    let options = AdminReadService
+        .options_map(&state)
+        .await
+        .unwrap_or_default();
     let content = options
         .get("Notice")
         .cloned()
         .unwrap_or_else(|| "Rust rewrite bootstrap notice".to_string());
-    Json(ApiEnvelope::ok(NoticeData {
-        content,
-    }))
+    Json(ApiEnvelope::ok(NoticeData { content }))
 }
 
 pub async fn about(State(state): State<AdminState>) -> Json<ApiEnvelope<AboutData>> {
-    let options = AdminReadService.options_map(&state).await.unwrap_or_default();
+    let options = AdminReadService
+        .options_map(&state)
+        .await
+        .unwrap_or_default();
     Json(ApiEnvelope::ok(AboutData {
         title: options
             .get("AboutTitle")

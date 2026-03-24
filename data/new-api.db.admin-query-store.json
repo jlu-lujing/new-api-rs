@@ -1,90 +1,71 @@
 {
-  "admin.tokens.list": [
+  "admin.subscription_reservations.list": [
     {
-      "group": "default",
-      "id": 1,
-      "key": "sk-default",
-      "name": "default-token",
-      "status": "enabled"
+      "amount": 39,
+      "created_time": 1774313493,
+      "finalized_time": 1774313493,
+      "request_id": "relay-1774313493-1",
+      "settled_amount": 39,
+      "status": "settled",
+      "user_id": 1,
+      "user_subscription_id": 2
     },
     {
-      "group": "fallback",
-      "id": 2,
-      "key": "sk-fallback",
-      "name": "fallback-token",
-      "status": "enabled"
+      "amount": 43,
+      "created_time": 1774314530,
+      "finalized_time": 1774314530,
+      "request_id": "relay-1774314530-2",
+      "settled_amount": 43,
+      "status": "settled",
+      "user_id": 1,
+      "user_subscription_id": 2
+    },
+    {
+      "amount": 1,
+      "created_time": 1774314626,
+      "finalized_time": 1774314626,
+      "request_id": "relay-1774314626-1",
+      "settled_amount": null,
+      "status": "refunded",
+      "user_id": 1,
+      "user_subscription_id": 2
+    },
+    {
+      "amount": 1,
+      "created_time": 1774314657,
+      "finalized_time": 1774314657,
+      "request_id": "relay-1774314657-2",
+      "settled_amount": null,
+      "status": "refunded",
+      "user_id": 1,
+      "user_subscription_id": 2
+    },
+    {
+      "amount": 1,
+      "created_time": 1774314823,
+      "finalized_time": 1774314823,
+      "request_id": "relay-1774314823-1",
+      "settled_amount": null,
+      "status": "refunded",
+      "user_id": 1,
+      "user_subscription_id": 2
     }
   ],
-  "admin.logs.list": [
+  "admin.vendors.list": [
     {
+      "description": "OpenAI",
       "id": 1,
-      "model": "gpt-4.1",
-      "quota": 42,
-      "status": "success",
-      "user": "root"
+      "name": "openai"
     },
     {
+      "description": "Anthropic",
       "id": 2,
-      "model": "claude-3-7-sonnet",
-      "quota": 18,
-      "status": "success",
-      "user": "root"
+      "name": "anthropic"
     },
     {
+      "description": "Google",
       "id": 3,
-      "model": "channel:create:ops-priority-channel",
-      "quota": 0,
-      "status": "success",
-      "user": "root"
-    },
-    {
-      "id": 4,
-      "model": "channel:create:ops-priority-channel-2",
-      "quota": 0,
-      "status": "success",
-      "user": "root"
-    },
-    {
-      "id": 5,
-      "model": "channel:create:credential-channel",
-      "quota": 0,
-      "status": "success",
-      "user": "root"
-    },
-    {
-      "id": 6,
-      "model": "channel:create:selected-key-channel",
-      "quota": 0,
-      "status": "success",
-      "user": "root"
-    },
-    {
-      "id": 7,
-      "model": "channel:create:domain-selected-key-channel",
-      "quota": 0,
-      "status": "success",
-      "user": "root"
-    },
-    {
-      "id": 8,
-      "model": "channel:create:multi-key-channel",
-      "quota": 0,
-      "status": "success",
-      "user": "root"
-    }
-  ],
-  "admin.subscription_plans.list": [
-    {
-      "id": 1,
-      "name": "basic",
-      "quota_amount": 100,
-      "status": "Active"
-    },
-    {
-      "id": 2,
-      "name": "pro",
-      "quota_amount": 1000,
-      "status": "Draft"
+      "name": "google"
     }
   ],
   "admin.models.list": [
@@ -107,6 +88,20 @@
       "vendor_id": 3
     }
   ],
+  "admin.pending_two_fa_logins.list": [],
+  "admin.tasks.list": [
+    {
+      "action": "generate",
+      "channel_id": "1",
+      "created_at": 1710000000,
+      "id": 1,
+      "platform": "suno",
+      "status": "success",
+      "task_id": "task-1",
+      "user_id": 1000,
+      "username": "root"
+    }
+  ],
   "admin.options.list": [
     {
       "key": "Notice",
@@ -125,180 +120,539 @@
       "value": "Compatibility-oriented backend rewrite bootstrap"
     },
     {
+      "key": "TopupEnableOnline",
+      "value": "true"
+    },
+    {
+      "key": "TopupEnableStripe",
+      "value": "true"
+    },
+    {
+      "key": "TopupEnableCreem",
+      "value": "false"
+    },
+    {
+      "key": "TopupEnableWaffo",
+      "value": "false"
+    },
+    {
+      "key": "TopupMinTopup",
+      "value": "10"
+    },
+    {
+      "key": "TopupStripeMinTopup",
+      "value": "1"
+    },
+    {
+      "key": "TopupWaffoMinTopup",
+      "value": "1"
+    },
+    {
+      "key": "TopupSupportedMethods",
+      "value": "stripe,epay,codex"
+    },
+    {
+      "key": "TopupAmountOptions",
+      "value": "[10,20,50,100,300,500]"
+    },
+    {
+      "key": "TopupDiscount",
+      "value": "{\"100\":0.95,\"300\":0.9,\"500\":0.85}"
+    },
+    {
+      "key": "TopupPayMethods",
+      "value": "[{\"name\":\"Stripe\",\"type\":\"stripe\",\"color\":\"rgba(var(--semi-purple-5), 1)\",\"min_topup\":1},{\"name\":\"Epay\",\"type\":\"epay\",\"color\":\"rgba(var(--semi-blue-5), 1)\",\"min_topup\":10},{\"name\":\"Codex\",\"type\":\"codex\",\"color\":\"rgba(var(--semi-green-5), 1)\",\"min_topup\":10}]"
+    },
+    {
+      "key": "checkin_setting.enabled",
+      "value": "false"
+    },
+    {
+      "key": "checkin_setting.min_quota",
+      "value": "1000"
+    },
+    {
+      "key": "checkin_setting.max_quota",
+      "value": "10000"
+    },
+    {
+      "key": "UserAgreement",
+      "value": "User agreement content"
+    },
+    {
+      "key": "PrivacyPolicy",
+      "value": "Privacy policy content"
+    },
+    {
+      "key": "HomePageContent",
+      "value": "Welcome to new-api-rust"
+    },
+    {
+      "key": "TopUpLink",
+      "value": "https://example.com/topup"
+    },
+    {
+      "key": "model_deployment.ionet.enabled",
+      "value": "true"
+    },
+    {
+      "key": "model_deployment.ionet.api_key",
+      "value": "ionet-local-key"
+    },
+    {
       "key": "Initialized",
       "value": "true"
     }
   ],
+  "admin.oauth_states.list": [],
+  "admin.redemptions.list": [
+    {
+      "created_time": 1710000000,
+      "expired_time": 0,
+      "id": 1,
+      "key": "redeem-seed-1",
+      "name": "starter-pack",
+      "quota": 100,
+      "redeemed_time": 0,
+      "status": 1,
+      "used_user_id": 0,
+      "user_id": 1000
+    }
+  ],
+  "admin.mj.list": [
+    {
+      "channel_id": "1",
+      "created_at": 1710000000,
+      "id": 1,
+      "image_url": "https://example.com/mj-1.png",
+      "mj_id": "mj-1",
+      "progress": "100%",
+      "status": "SUCCESS",
+      "user_id": 1000
+    }
+  ],
+  "admin.user_subscriptions.list": [
+    {
+      "amount_total": 100,
+      "amount_used": 0,
+      "cycle": "Monthly",
+      "end_time": null,
+      "id": 1,
+      "last_reset_time": 0,
+      "next_reset_time": null,
+      "plan_id": 1,
+      "source": "purchase",
+      "start_time": 0,
+      "state": "Active",
+      "user_id": 1000
+    },
+    {
+      "amount_total": 100,
+      "amount_used": 82,
+      "cycle": "Monthly",
+      "end_time": null,
+      "id": 2,
+      "last_reset_time": 0,
+      "next_reset_time": null,
+      "plan_id": 1,
+      "source": "admin_bind",
+      "start_time": 0,
+      "state": "Active",
+      "user_id": 1
+    }
+  ],
   "admin.channels.list": [
     {
-      "base_url": null,
-      "credential": null,
-      "credentials": [],
+      "auto_ban": 1,
+      "balance": 12.5,
+      "balance_updated_time": 1710000400,
+      "base_url": "http://127.0.0.1:3101",
+      "channel_info": {},
+      "created_time": 1710000000,
       "group": "default",
+      "header_override": "{}",
       "id": 1,
+      "key": "sk-live-manual",
+      "model_mapping": "{}",
       "models": [
         "gpt-4.1",
         "gpt-4o"
       ],
       "name": "openai-primary",
+      "openai_organization": "org-openai-main",
+      "other_info": "{}",
+      "param_override": "{}",
       "priority": 10,
+      "remark": "manual qa upstream",
+      "response_time": 1200,
+      "setting": "{}",
+      "settings": "{}",
       "status": "enabled",
+      "status_code_mapping": "{}",
+      "tag": "primary",
+      "test_model": "gpt-4.1",
+      "test_time": 1710000450,
+      "type": 0,
+      "used_quota": 512,
       "weight": 100
     },
     {
-      "base_url": null,
-      "credential": null,
-      "credentials": [],
+      "auto_ban": 1,
+      "balance": 0.0,
+      "balance_updated_time": 1710000500,
+      "base_url": "https://api.anthropic.example",
+      "channel_info": {
+        "is_multi_key": true,
+        "multi_key_mode": "random"
+      },
+      "created_time": 1710000200,
       "group": "fallback",
+      "header_override": "{\"x-env\":\"fallback\"}",
       "id": 2,
+      "key": "sk-channel-anthropic",
+      "model_mapping": "{}",
       "models": [
         "claude-3-7-sonnet"
       ],
       "name": "anthropic-fallback",
-      "priority": 10,
+      "openai_organization": "",
+      "other_info": "{\"region\":\"fallback\"}",
+      "param_override": "{}",
+      "priority": 5,
+      "remark": "fallback channel",
+      "response_time": 900,
+      "setting": "{\"proxy\":\"fallback\"}",
+      "settings": "{\"claude_beta_query\":false}",
       "status": "enabled",
-      "weight": 100
-    },
-    {
-      "base_url": "https://ops-priority.invalid",
-      "credential": null,
-      "credentials": [],
-      "group": "default",
-      "id": 3,
-      "models": [
-        "gpt-4.1"
-      ],
-      "name": "ops-priority-channel",
-      "priority": 99,
-      "status": "enabled",
-      "weight": 999
-    },
-    {
-      "base_url": "https://ops-priority-2.invalid",
-      "credential": null,
-      "credentials": [],
-      "group": "default",
-      "id": 4,
-      "models": [
-        "gpt-4.1"
-      ],
-      "name": "ops-priority-channel-2",
-      "priority": 199,
-      "status": "enabled",
-      "weight": 1999
-    },
-    {
-      "base_url": "https://credential-channel.invalid",
-      "credential": "secret-upstream-key",
-      "credentials": [],
-      "group": "default",
-      "id": 5,
-      "models": [
-        "gpt-4.1"
-      ],
-      "name": "credential-channel",
-      "priority": 299,
-      "status": "enabled",
-      "weight": 2999
-    },
-    {
-      "base_url": "https://selected-key.invalid",
-      "credential": "selected-key-secret",
-      "credentials": [],
-      "group": "default",
-      "id": 6,
-      "models": [
-        "gpt-4.1"
-      ],
-      "name": "selected-key-channel",
-      "priority": 399,
-      "status": "enabled",
-      "weight": 3999
-    },
-    {
-      "base_url": "https://domain-selected-key.invalid",
-      "credential": "domain-selected-key-secret",
-      "credentials": [],
-      "group": "default",
-      "id": 7,
-      "models": [
-        "gpt-4.1"
-      ],
-      "name": "domain-selected-key-channel",
-      "priority": 499,
-      "status": "enabled",
-      "weight": 4999
-    },
-    {
-      "base_url": "https://multi-key.invalid",
-      "credential": null,
-      "credentials": [
-        "multi-key-1"
-      ],
-      "group": "default",
-      "id": 8,
-      "models": [
-        "gpt-4.1"
-      ],
-      "name": "multi-key-channel",
-      "priority": 599,
-      "status": "enabled",
-      "weight": 5999
+      "status_code_mapping": "{\"529\":503}",
+      "tag": "fallback",
+      "test_model": "claude-3-7-sonnet",
+      "test_time": 1710000550,
+      "type": 1,
+      "used_quota": 128,
+      "weight": 80
     }
   ],
+  "admin.topups.list": [
+    {
+      "amount": 100,
+      "complete_time": 1710000060,
+      "create_time": 1710000000,
+      "id": 1,
+      "money": 9.99,
+      "payment_method": "stripe",
+      "status": "success",
+      "trade_no": "topup-1",
+      "user_id": 1000,
+      "username": "root"
+    },
+    {
+      "amount": 200,
+      "complete_time": null,
+      "create_time": 1710000100,
+      "id": 2,
+      "money": 19.99,
+      "payment_method": "epay",
+      "status": "pending",
+      "trade_no": "topup-2",
+      "user_id": 1,
+      "username": "admin"
+    }
+  ],
+  "admin.tokens.list": [
+    {
+      "accessed_time": 1710000100,
+      "allowed_ips": [
+        "127.0.0.1"
+      ],
+      "created_time": 1710000000,
+      "cross_group_retry": false,
+      "expired_time": -1,
+      "group": "default",
+      "id": 1,
+      "key": "sk-default",
+      "model_limits": [
+        "gpt-4.1",
+        "gpt-4o"
+      ],
+      "model_limits_enabled": true,
+      "name": "default-token",
+      "remain_quota": 5000,
+      "status": "enabled",
+      "unlimited_quota": false,
+      "used_quota": 42,
+      "user_id": 1000
+    },
+    {
+      "accessed_time": 1710000300,
+      "allowed_ips": [],
+      "created_time": 1710000200,
+      "cross_group_retry": true,
+      "expired_time": -1,
+      "group": "fallback",
+      "id": 2,
+      "key": "sk-fallback",
+      "model_limits": [],
+      "model_limits_enabled": false,
+      "name": "fallback-token",
+      "remain_quota": 1000,
+      "status": "enabled",
+      "unlimited_quota": false,
+      "used_quota": 18,
+      "user_id": 1
+    }
+  ],
+  "admin.logs.list": [
+    {
+      "channel_id": 1,
+      "channel_name": "OpenAI Primary",
+      "completion_tokens": 21,
+      "content": "chat completion success",
+      "created_at": 1710000000,
+      "group": "default",
+      "id": 1,
+      "ip": "127.0.0.1",
+      "is_stream": false,
+      "model": "gpt-4.1",
+      "model_name": "gpt-4.1",
+      "other": "{\"source\":\"seed\"}",
+      "prompt_tokens": 21,
+      "quota": 42,
+      "request_id": "req-log-1",
+      "status": "success",
+      "token_id": 1,
+      "token_name": "default-token",
+      "type": 2,
+      "use_time": 3,
+      "user": "root",
+      "user_id": 1000
+    },
+    {
+      "channel_id": 2,
+      "channel_name": "Claude Fallback",
+      "completion_tokens": 8,
+      "content": "fallback consume",
+      "created_at": 1710000100,
+      "group": "fallback",
+      "id": 2,
+      "ip": "10.0.0.2",
+      "is_stream": true,
+      "model": "claude-3-7-sonnet",
+      "model_name": "claude-3-7-sonnet",
+      "other": "{\"source\":\"seed-fallback\"}",
+      "prompt_tokens": 10,
+      "quota": 18,
+      "request_id": "req-log-2",
+      "status": "success",
+      "token_id": 2,
+      "token_name": "fallback-token",
+      "type": 2,
+      "use_time": 2,
+      "user": "root",
+      "user_id": 1000
+    },
+    {
+      "channel_id": 0,
+      "channel_name": "",
+      "completion_tokens": 0,
+      "content": "",
+      "created_at": 1774314530,
+      "group": "",
+      "id": 3,
+      "ip": "",
+      "is_stream": false,
+      "model": "channel:update:openai-primary",
+      "model_name": "",
+      "other": "",
+      "prompt_tokens": 0,
+      "quota": 0,
+      "request_id": "",
+      "status": "success",
+      "token_id": 0,
+      "token_name": "",
+      "type": 3,
+      "use_time": 0,
+      "user": "root",
+      "user_id": 0
+    },
+    {
+      "channel_id": 0,
+      "channel_name": "",
+      "completion_tokens": 0,
+      "content": "",
+      "created_at": 1774314611,
+      "group": "",
+      "id": 4,
+      "ip": "",
+      "is_stream": false,
+      "model": "channel:update:openai-primary",
+      "model_name": "",
+      "other": "",
+      "prompt_tokens": 0,
+      "quota": 0,
+      "request_id": "",
+      "status": "success",
+      "token_id": 0,
+      "token_name": "",
+      "type": 3,
+      "use_time": 0,
+      "user": "root",
+      "user_id": 0
+    }
+  ],
+  "admin.deployments.list": [],
+  "admin.codex_oauth_flows.list": [],
+  "admin.custom_oauth_providers.list": [],
+  "admin.subscription_orders.list": [
+    {
+      "complete_time": 1710000060,
+      "create_time": 1710000000,
+      "id": 1,
+      "money": 9.99,
+      "payment_method": "stripe",
+      "plan_id": 1,
+      "plan_name": "basic",
+      "provider_payload": "{\"provider\":\"seed\"}",
+      "status": "success",
+      "trade_no": "sub-1",
+      "user_id": 1000,
+      "username": "root"
+    }
+  ],
+  "admin.prefill_groups.list": [
+    {
+      "created_time": 1710000000,
+      "description": "Seed prefill model group",
+      "id": 1,
+      "items": [
+        "gpt-4.1",
+        "claude-3-7-sonnet"
+      ],
+      "name": "starter-models",
+      "type": "models",
+      "updated_time": 1710000000
+    }
+  ],
+  "admin.subscription_plans.list": [
+    {
+      "created_at": 1710000000,
+      "creem_product_id": "creem_basic",
+      "currency": "USD",
+      "custom_seconds": 0,
+      "duration_unit": "month",
+      "duration_value": 1,
+      "id": 1,
+      "max_purchase_per_user": 1,
+      "name": "basic",
+      "price_amount": 9.99,
+      "quota_amount": 100,
+      "quota_reset_custom_seconds": 0,
+      "quota_reset_period": "monthly",
+      "sort_order": 100,
+      "status": "Active",
+      "stripe_price_id": "price_basic",
+      "subtitle": "Starter plan",
+      "updated_at": 1710000300,
+      "upgrade_group": "default"
+    },
+    {
+      "created_at": 1710000400,
+      "creem_product_id": "",
+      "currency": "USD",
+      "custom_seconds": 3600,
+      "duration_unit": "custom",
+      "duration_value": 3600,
+      "id": 2,
+      "max_purchase_per_user": 0,
+      "name": "pro",
+      "price_amount": 29.99,
+      "quota_amount": 1000,
+      "quota_reset_custom_seconds": 0,
+      "quota_reset_period": "never",
+      "sort_order": 90,
+      "status": "Draft",
+      "stripe_price_id": "",
+      "subtitle": "Professional plan",
+      "updated_at": 1710000500,
+      "upgrade_group": "fallback"
+    }
+  ],
+  "admin.checkins.list": [],
   "admin.users.list": [
     {
+      "access_token": "",
+      "aff_code": "AFFADM1",
+      "aff_count": 1,
+      "aff_history_quota": 80,
+      "aff_quota": 40,
+      "backup_codes_remaining": 0,
+      "billing_preference": "wallet_first",
       "default_group": "default",
+      "discord_id": "discord_admin_1",
+      "display_name": "Admin",
+      "email": "admin@example.com",
+      "github_id": "gh_admin_1",
       "groups": [
         "default",
         "fallback"
       ],
       "id": 1,
+      "inviter_id": 1000,
+      "linux_do_id": "linuxdo_admin_1",
+      "oidc_id": "oidc_admin_1",
+      "passkey_enabled": false,
+      "passkey_last_used_at": null,
+      "quota": 1000,
+      "remark": "finance owner",
+      "request_count": 12,
       "role": "admin",
-      "username": "admin"
+      "setting": "{\"theme\":\"light\",\"language\":\"en\",\"notifications\":true}",
+      "status": 1,
+      "stripe_customer": "cus_admin_001",
+      "telegram_id": "telegram_admin_1",
+      "two_fa_enabled": false,
+      "two_fa_locked": false,
+      "used_quota": 256,
+      "username": "admin",
+      "wechat_id": "wechat_admin_1"
     },
     {
+      "access_token": "",
+      "aff_code": "AFFROOT",
+      "aff_count": 3,
+      "aff_history_quota": 360,
+      "aff_quota": 120,
+      "backup_codes_remaining": 6,
+      "billing_preference": "subscription_first",
       "default_group": "default",
+      "discord_id": "discord_root_1",
+      "display_name": "Root",
+      "email": "root@example.com",
+      "github_id": "gh_root_1",
       "groups": [
         "default",
         "fallback"
       ],
       "id": 1000,
+      "inviter_id": 0,
+      "linux_do_id": "linuxdo_root_1",
+      "oidc_id": "oidc_root_1",
+      "passkey_enabled": true,
+      "passkey_last_used_at": 1710000200,
+      "quota": 5000,
+      "remark": "platform owner",
+      "request_count": 88,
       "role": "root",
-      "username": "root"
+      "setting": "{\"theme\":\"dark\",\"language\":\"zh-CN\",\"notifications\":false}",
+      "status": 1,
+      "stripe_customer": "cus_root_001",
+      "telegram_id": "telegram_root_1",
+      "two_fa_enabled": true,
+      "two_fa_locked": false,
+      "used_quota": 2048,
+      "username": "root",
+      "wechat_id": "wechat_root_1"
     }
   ],
-  "admin.user_subscriptions.list": [
-    {
-      "cycle": "Monthly",
-      "id": 1,
-      "plan_id": 1,
-      "state": "Active",
-      "user_id": 1000
-    },
-    {
-      "cycle": "Monthly",
-      "id": 2,
-      "plan_id": 1,
-      "state": "Active",
-      "user_id": 1
-    }
-  ],
-  "admin.vendors.list": [
-    {
-      "description": "OpenAI",
-      "id": 1,
-      "name": "openai"
-    },
-    {
-      "description": "Anthropic",
-      "id": 2,
-      "name": "anthropic"
-    },
-    {
-      "description": "Google",
-      "id": 3,
-      "name": "google"
-    }
-  ]
+  "admin.verifications.list": []
 }

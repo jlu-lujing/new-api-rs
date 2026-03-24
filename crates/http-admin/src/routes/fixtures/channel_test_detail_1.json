@@ -1,0 +1,11 @@
+{
+  "success": true,
+  "message": "ok",
+  "data": {
+    "id": 1,
+    "name": "openai-primary",
+    "status": "ok",
+    "message": "local channel configuration looks valid",
+    "test_model": "gpt-4.1"
+  }
+}

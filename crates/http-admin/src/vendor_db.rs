@@ -65,16 +65,14 @@ mod tests {
 
     #[tokio::test]
     async fn db_backed_vendor_repository_reads_rows_from_query_store() {
-        let pools = DbPools::default().with_query_store(
-            InMemoryQueryStore::default().with_rows(
-                ADMIN_VENDORS_LIST_QUERY.as_str(),
-                vec![json!({
-                    "id": 1,
-                    "name": "openai",
-                    "description": "OpenAI"
-                })],
-            ),
-        );
+        let pools = DbPools::default().with_query_store(InMemoryQueryStore::default().with_rows(
+            ADMIN_VENDORS_LIST_QUERY.as_str(),
+            vec![json!({
+                "id": 1,
+                "name": "openai",
+                "description": "OpenAI"
+            })],
+        ));
         let repo = DbBackedVendorRepository::new(pools);
         let vendors = repo.list_vendors(100, 0).await.unwrap();
         assert_eq!(vendors.len(), 1);
@@ -83,16 +81,14 @@ mod tests {
 
     #[tokio::test]
     async fn db_backed_vendor_repository_persists_save() {
-        let pools = DbPools::default().with_query_store(
-            InMemoryQueryStore::default().with_rows(
-                ADMIN_VENDORS_LIST_QUERY.as_str(),
-                vec![json!({
-                    "id": 1,
-                    "name": "openai",
-                    "description": "OpenAI"
-                })],
-            ),
-        );
+        let pools = DbPools::default().with_query_store(InMemoryQueryStore::default().with_rows(
+            ADMIN_VENDORS_LIST_QUERY.as_str(),
+            vec![json!({
+                "id": 1,
+                "name": "openai",
+                "description": "OpenAI"
+            })],
+        ));
         let repo = DbBackedVendorRepository::new(pools);
         repo.save_vendor(&VendorMeta {
             id: 2,
@@ -103,6 +99,9 @@ mod tests {
         .unwrap();
         let vendors = repo.list_vendors(100, 0).await.unwrap();
         assert_eq!(vendors.len(), 2);
-        assert_eq!(repo.find_vendor(2).await.unwrap().unwrap().name, "anthropic");
+        assert_eq!(
+            repo.find_vendor(2).await.unwrap().unwrap().name,
+            "anthropic"
+        );
     }
 }

@@ -65,17 +65,15 @@ mod tests {
 
     #[tokio::test]
     async fn db_backed_model_repository_reads_rows_from_query_store() {
-        let pools = DbPools::default().with_query_store(
-            InMemoryQueryStore::default().with_rows(
-                ADMIN_MODELS_LIST_QUERY.as_str(),
-                vec![json!({
-                    "id": 1,
-                    "name": "gpt-4.1",
-                    "vendor_id": 1,
-                    "status": "Enabled"
-                })],
-            ),
-        );
+        let pools = DbPools::default().with_query_store(InMemoryQueryStore::default().with_rows(
+            ADMIN_MODELS_LIST_QUERY.as_str(),
+            vec![json!({
+                "id": 1,
+                "name": "gpt-4.1",
+                "vendor_id": 1,
+                "status": "Enabled"
+            })],
+        ));
         let repo = DbBackedModelRepository::new(pools);
         let models = repo.list_models(100, 0).await.unwrap();
         assert_eq!(models.len(), 1);
@@ -84,17 +82,15 @@ mod tests {
 
     #[tokio::test]
     async fn db_backed_model_repository_persists_save() {
-        let pools = DbPools::default().with_query_store(
-            InMemoryQueryStore::default().with_rows(
-                ADMIN_MODELS_LIST_QUERY.as_str(),
-                vec![json!({
-                    "id": 1,
-                    "name": "gpt-4.1",
-                    "vendor_id": 1,
-                    "status": "Enabled"
-                })],
-            ),
-        );
+        let pools = DbPools::default().with_query_store(InMemoryQueryStore::default().with_rows(
+            ADMIN_MODELS_LIST_QUERY.as_str(),
+            vec![json!({
+                "id": 1,
+                "name": "gpt-4.1",
+                "vendor_id": 1,
+                "status": "Enabled"
+            })],
+        ));
         let repo = DbBackedModelRepository::new(pools);
         repo.save_model(&ModelMeta {
             id: 2,
