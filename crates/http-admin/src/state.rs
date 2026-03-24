@@ -22,9 +22,11 @@ use crate::{
     user_db::DbBackedUserRepository,
     vendor_db::DbBackedVendorRepository,
 };
+use domain_channel::ChannelSnapshot;
 use domain_model::{ModelMeta, ModelRepository, VendorMeta, VendorRepository};
 use domain_subscription::{SubscriptionBillingCycle, SubscriptionState, UserSubscription};
 use domain_subscription::{SubscriptionPlan, SubscriptionPlanRepository, SubscriptionRepository};
+use domain_user::{TokenIdentity, TokenPolicy};
 use domain_user::UserRepository;
 use infra_db::{DbExecutor, DbPools, InMemoryTransactionRunner, TransactionRunner};
 use kernel::AppError;
@@ -249,6 +251,73 @@ impl AdminState {
         crate::admin_service::AdminReadService
             .billing_preference_view(self, actor_id)
             .await
+    }
+
+    pub async fn relay_token_snapshot(
+        &self,
+    ) -> Result<(std::collections::HashMap<String, TokenIdentity>, std::collections::HashMap<String, TokenPolicy>), String>
+    {
+        let tokens = self.token_repo.list_tokens().await?;
+        let identities = tokens
+            .iter()
+            .map(|token| {
+                (
+                    token.key.clone(),
+                    TokenIdentity {
+                        token_id: token.id,
+                        token_name: Some(token.name.clone()),
+                        token_group: Some(token.group.clone()),
+                        specific_channel_id: None,
+                    },
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        let policies = tokens
+            .into_iter()
+            .map(|token| {
+                (
+                    token.key,
+                    TokenPolicy {
+                        cross_group_retry: token.cross_group_retry,
+                        model_limits: if token.model_limits_enabled {
+                            token.model_limits
+                        } else {
+                            Vec::new()
+                        },
+                        allowed_ips: token.allowed_ips,
+                    },
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        Ok((identities, policies))
+    }
+
+    pub async fn relay_channel_snapshots(&self) -> Result<Vec<ChannelSnapshot>, String> {
+        Ok(self
+            .channel_repo
+            .list_channels()
+            .await?
+            .into_iter()
+            .filter(|channel| channel.status == "enabled")
+            .map(|channel| ChannelSnapshot {
+                channel_id: channel.id,
+                name: channel.name,
+                groups: vec![channel.group],
+                models: channel.models,
+                priority: channel.priority,
+                weight: channel.weight,
+                base_url: if channel.base_url.trim().is_empty() {
+                    None
+                } else {
+                    Some(channel.base_url)
+                },
+                credential: if channel.key.trim().is_empty() {
+                    None
+                } else {
+                    Some(channel.key)
+                },
+            })
+            .collect())
     }
 
     pub async fn update_user_billing_preference(

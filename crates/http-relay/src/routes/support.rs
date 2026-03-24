@@ -431,6 +431,7 @@ pub(crate) async fn load_selection_candidates(
                     priority: 50,
                     weight: 100,
                     base_url: Some("https://specific.invalid".to_string()),
+                    credential: None,
                 },
             );
         }
@@ -917,7 +918,15 @@ pub(crate) async fn execute_json_operation_for_provider<T: Serialize>(
                 channel_id: snapshot.channel_id,
                 provider_kind,
                 base_url: snapshot.base_url.clone(),
-                credential: None,
+                credential: prepared
+                    .selection
+                    .selected_channel
+                    .as_ref()
+                    .and_then(|channel| {
+                        (channel.snapshot.channel_id == snapshot.channel_id)
+                            .then(|| channel.concrete_key.clone())
+                            .flatten()
+                    }),
             },
             payload,
         ) {
@@ -4017,6 +4026,44 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let first = payload["data"][0]["embedding"][0].as_f64().unwrap();
         assert!(first > 0.79 && first < 0.81);
+    }
+
+    #[tokio::test]
+    async fn build_resolved_request_propagates_selected_channel_credential() {
+        let state = RelayRouteState {
+            channel_repo: Arc::new(crate::CacheBackedChannelRepository::new(
+                Arc::new(crate::RefreshableChannelSnapshotRepository::new(vec![ChannelSnapshot {
+                    channel_id: 1,
+                    name: "gpt-4.1-primary".into(),
+                    groups: vec!["default".into()],
+                    models: vec!["gpt-4.1".into()],
+                    priority: 10,
+                    weight: 100,
+                    base_url: Some("https://primary.invalid".into()),
+                    credential: Some("sk-primary".into()),
+                }])),
+                infra_cache::StringCache::default(),
+            )),
+            ..test_state()
+        };
+        let prepared = build_resolved_request(
+            &state,
+            OperationKind::ChatCompletions,
+            "gpt-4.1",
+            StreamMode::None,
+            "/v1/chat/completions",
+            &HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer sk-test"),
+            )]),
+            &Uri::from_static("/v1/chat/completions"),
+            None,
+        )
+        .await;
+
+        let selected = prepared.selection.selected_channel.expect("selected channel");
+        assert_eq!(selected.snapshot.channel_id, 1);
+        assert_eq!(selected.concrete_key.as_deref(), Some("sk-primary"));
     }
 
     #[tokio::test]

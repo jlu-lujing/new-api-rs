@@ -109,6 +109,39 @@ pub struct AdminLogView {
     pub status: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AdminTaskView {
+    pub id: i64,
+    pub user_id: i64,
+    pub username: String,
+    pub platform: String,
+    pub task_id: String,
+    pub status: String,
+    pub action: String,
+    pub channel_id: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AdminMjView {
+    pub id: i64,
+    pub user_id: i64,
+    pub mj_id: String,
+    pub channel_id: String,
+    pub image_url: String,
+    pub progress: String,
+    pub status: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AdminPaged<T> {
+    pub items: Vec<T>,
+    pub total: usize,
+    pub page: usize,
+    pub page_size: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdminTopUpView {
     pub id: i64,
@@ -1538,6 +1571,87 @@ impl AdminReadService {
         Ok(items)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_task_views_filtered(
+        &self,
+        state: &AdminState,
+        user_id: Option<i64>,
+        task_id: Option<&str>,
+        channel_id: Option<&str>,
+        status: Option<&str>,
+        action: Option<&str>,
+        platform: Option<&str>,
+        start_timestamp: Option<i64>,
+        end_timestamp: Option<i64>,
+        page: usize,
+        page_size: usize,
+    ) -> Result<AdminPaged<AdminTaskView>, String> {
+        let page = page.max(1);
+        let page_size = page_size.max(1);
+        let Some(pools) = &state.db_pools else {
+            return Ok(AdminPaged {
+                items: vec![],
+                total: 0,
+                page,
+                page_size,
+            });
+        };
+        let items = crate::db_support::load_rows::<AdminTaskView>(
+            pools,
+            crate::db_queries::ADMIN_TASKS_LIST_QUERY,
+        )?;
+        Ok(filter_and_paginate(
+            items,
+            page,
+            page_size,
+            |item| user_id.is_none_or(|id| item.user_id == id)
+                && task_id.is_none_or(|value| item.task_id.contains(value))
+                && channel_id.is_none_or(|value| item.channel_id == value)
+                && status.is_none_or(|value| item.status == value)
+                && action.is_none_or(|value| item.action == value)
+                && platform.is_none_or(|value| item.platform == value)
+                && start_timestamp.is_none_or(|value| item.created_at >= value)
+                && end_timestamp.is_none_or(|value| item.created_at <= value),
+        ))
+    }
+
+    pub async fn list_mj_views_filtered(
+        &self,
+        state: &AdminState,
+        user_id: Option<i64>,
+        mj_id: Option<&str>,
+        channel_id: Option<&str>,
+        start_timestamp: Option<i64>,
+        end_timestamp: Option<i64>,
+        page: usize,
+        page_size: usize,
+    ) -> Result<AdminPaged<AdminMjView>, String> {
+        let page = page.max(1);
+        let page_size = page_size.max(1);
+        let Some(pools) = &state.db_pools else {
+            return Ok(AdminPaged {
+                items: vec![],
+                total: 0,
+                page,
+                page_size,
+            });
+        };
+        let items = crate::db_support::load_rows::<AdminMjView>(
+            pools,
+            crate::db_queries::ADMIN_MJ_LIST_QUERY,
+        )?;
+        Ok(filter_and_paginate(
+            items,
+            page,
+            page_size,
+            |item| user_id.is_none_or(|id| item.user_id == id)
+                && mj_id.is_none_or(|value| item.mj_id.contains(value))
+                && channel_id.is_none_or(|value| item.channel_id == value)
+                && start_timestamp.is_none_or(|value| item.created_at >= value)
+                && end_timestamp.is_none_or(|value| item.created_at <= value),
+        ))
+    }
+
     pub async fn options_map(
         &self,
         state: &AdminState,
@@ -2878,6 +2992,26 @@ fn compute_topup_money(
     ((amount as f64) * base_price / 100.0) * group_ratio * discount
 }
 
+fn filter_and_paginate<T, F>(items: Vec<T>, page: usize, page_size: usize, predicate: F) -> AdminPaged<T>
+where
+    F: Fn(&T) -> bool,
+{
+    let filtered = items.into_iter().filter(predicate).collect::<Vec<_>>();
+    let total = filtered.len();
+    let start = (page - 1) * page_size;
+    let items = filtered
+        .into_iter()
+        .skip(start)
+        .take(page_size)
+        .collect();
+    AdminPaged {
+        items,
+        total,
+        page,
+        page_size,
+    }
+}
+
 fn current_unix_timestamp() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2885,4 +3019,98 @@ fn current_unix_timestamp() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AdminReadService, AdminTaskView};
+    use crate::AdminState;
+    use infra_db::DbPools;
+
+    #[tokio::test]
+    async fn list_task_views_filtered_applies_user_filter_and_preserves_total_on_empty_page() {
+        let state = AdminState::with_db(DbPools::default());
+
+        let page = AdminReadService
+            .list_task_views_filtered(
+                &state,
+                Some(1000),
+                Some("task-"),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                2,
+                1,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(page.total, 1);
+        assert_eq!(page.page, 2);
+        assert_eq!(page.page_size, 1);
+        assert!(page.items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_mj_views_filtered_applies_channel_and_time_filters() {
+        let state = AdminState::with_db(DbPools::default());
+
+        let page = AdminReadService
+            .list_mj_views_filtered(
+                &state,
+                Some(1000),
+                Some("mj-"),
+                Some("1"),
+                Some(1_710_000_000),
+                Some(1_710_000_000),
+                1,
+                10,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].mj_id, "mj-1");
+    }
+
+    #[test]
+    fn filter_and_paginate_keeps_first_page_shape() {
+        let page = super::filter_and_paginate(
+            vec![
+                AdminTaskView {
+                    id: 1,
+                    user_id: 1000,
+                    username: "root".into(),
+                    platform: "suno".into(),
+                    task_id: "task-1".into(),
+                    status: "success".into(),
+                    action: "generate".into(),
+                    channel_id: "1".into(),
+                    created_at: 1,
+                },
+                AdminTaskView {
+                    id: 2,
+                    user_id: 1000,
+                    username: "root".into(),
+                    platform: "suno".into(),
+                    task_id: "task-2".into(),
+                    status: "success".into(),
+                    action: "generate".into(),
+                    channel_id: "1".into(),
+                    created_at: 2,
+                },
+            ],
+            1,
+            1,
+            |_| true,
+        );
+
+        assert_eq!(page.total, 2);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].task_id, "task-1");
+    }
 }

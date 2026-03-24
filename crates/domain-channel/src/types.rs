@@ -11,6 +11,7 @@ pub struct ChannelSnapshot {
     pub priority: i64,
     pub weight: u32,
     pub base_url: Option<String>,
+    pub credential: Option<String>,
 }
 
 impl ChannelSnapshot {
@@ -78,6 +79,7 @@ mod tests {
             priority: 10,
             weight: 100,
             base_url: Some("https://example.invalid".into()),
+            credential: Some("sk-example".into()),
         }
     }
 

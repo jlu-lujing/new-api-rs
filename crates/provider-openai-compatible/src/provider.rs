@@ -6,6 +6,7 @@ use provider_core::{
     ProviderResult, StreamResponse, UsageSummary,
 };
 use relay_support::{chat_completion_payload, embeddings_payload, responses_payload};
+use std::time::Duration;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -23,6 +24,74 @@ mod tests {
     };
     use std::collections::HashMap;
     use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+
+    async fn spawn_mock_http_server(
+        status_line: &str,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> (String, oneshot::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = oneshot::channel();
+        let status_line = status_line.to_string();
+        let headers = headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect::<Vec<_>>();
+
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut stream).await;
+            let _ = tx.send(request);
+
+            let mut response = format!("HTTP/1.1 {status_line}\r\n");
+            for (name, value) in headers {
+                response.push_str(&format!("{name}: {value}\r\n"));
+            }
+            response.push_str(&format!("content-length: {}\r\n\r\n", body.len()));
+            response.push_str(&body);
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        (format!("http://{}", addr), rx)
+    }
+
+    async fn read_http_request(stream: &mut tokio::net::TcpStream) -> String {
+        let mut buffer = Vec::new();
+        loop {
+            let mut chunk = [0u8; 1024];
+            let read = stream.read(&mut chunk).await.unwrap();
+            if read == 0 {
+                break;
+            }
+            buffer.extend_from_slice(&chunk[..read]);
+            if request_complete(&buffer) {
+                break;
+            }
+        }
+        String::from_utf8(buffer).unwrap()
+    }
+
+    fn request_complete(buffer: &[u8]) -> bool {
+        let request = String::from_utf8_lossy(buffer);
+        let Some(header_end) = request.find("\r\n\r\n") else {
+            return false;
+        };
+        let body_offset = header_end + 4;
+        let content_length = request
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        buffer.len() >= body_offset + content_length
+    }
 
     fn sse_event_json(payload: &str, event_name: &str) -> Value {
         for block in payload.split("\n\n") {
@@ -540,6 +609,256 @@ mod tests {
         assert_eq!(err.provider_code.as_deref(), Some("patched_error"));
         assert_eq!(err.provider_type.as_deref(), Some("patched_type"));
     }
+
+    #[tokio::test]
+    async fn chat_completion_uses_real_http_upstream_when_channel_is_configured() {
+        let (base_url, request_rx) = spawn_mock_http_server(
+            "200 OK",
+            &[
+                ("content-type", "application/json"),
+                ("x-request-id", "upstream-chat-1"),
+            ],
+            serde_json::json!({
+                "id": "chatcmpl-upstream",
+                "object": "chat.completion",
+                "model": "gpt-4.1",
+                "choices": [{
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "upstream chat reply"}]
+                    }
+                }],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
+            })
+            .to_string(),
+        )
+        .await;
+
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::ChatCompletions);
+        request.channel.base_url = Some(base_url);
+        request.channel.credential = Some("sk-live".into());
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "messages": [{"role": "user", "content": "provider chat text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let raw_request = request_rx.await.unwrap();
+        let raw_request_lower = raw_request.to_ascii_lowercase();
+        assert!(raw_request.starts_with("POST /v1/chat/completions HTTP/1.1"));
+        assert!(raw_request_lower.contains("authorization: bearer sk-live"));
+        assert!(raw_request.contains("provider chat text"));
+
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        assert_eq!(json.provider_request_id.as_deref(), Some("upstream-chat-1"));
+        assert_eq!(json.usage.and_then(|usage| usage.total_tokens), Some(8));
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["choices"][0]["message"]["content"][0]["text"], "upstream chat reply");
+    }
+
+    #[tokio::test]
+    async fn chat_completion_stream_passes_through_upstream_sse_when_channel_is_configured() {
+        let (base_url, request_rx) = spawn_mock_http_server(
+            "200 OK",
+            &[("content-type", "text/event-stream"), ("x-request-id", "upstream-stream-1")],
+            "event: message\ndata: {\"delta\":\"upstream stream reply\"}\n\ndata: [DONE]\n\n".to_string(),
+        )
+        .await;
+
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::ChatCompletions);
+        request.options.stream_mode = StreamMode::Sse;
+        request.channel.base_url = Some(base_url);
+        request.channel.credential = Some("sk-live".into());
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "messages": [{"role": "user", "content": "provider chat text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let raw_request = request_rx.await.unwrap();
+        let raw_request_lower = raw_request.to_ascii_lowercase();
+        assert!(raw_request.starts_with("POST /v1/chat/completions HTTP/1.1"));
+        assert!(raw_request_lower.contains("authorization: bearer sk-live"));
+
+        let ProviderResponse::Stream(stream) = response else {
+            panic!("expected stream response");
+        };
+        assert_eq!(stream.provider_request_id.as_deref(), Some("upstream-stream-1"));
+        assert!(stream.completed);
+        assert!(stream.body.as_deref().unwrap_or_default().contains("upstream stream reply"));
+    }
+
+    #[tokio::test]
+    async fn responses_uses_real_http_upstream_when_channel_is_configured() {
+        let (base_url, request_rx) = spawn_mock_http_server(
+            "200 OK",
+            &[("content-type", "application/json")],
+            serde_json::json!({
+                "object": "response",
+                "status": "completed",
+                "model": "gpt-4.1",
+                "output": [{
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "upstream response reply"}]
+                }],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10}
+            })
+            .to_string(),
+        )
+        .await;
+
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::Responses);
+        request.channel.base_url = Some(base_url);
+        request.channel.credential = Some("sk-live".into());
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "input": [{"role": "user", "content": "provider response text"}]
+            })
+            .to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let raw_request = request_rx.await.unwrap();
+        let raw_request_lower = raw_request.to_ascii_lowercase();
+        assert!(raw_request.starts_with("POST /v1/responses HTTP/1.1"));
+        assert!(raw_request_lower.contains("authorization: bearer sk-live"));
+
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["output"][0]["content"][0]["text"], "upstream response reply");
+        assert_eq!(json.usage.and_then(|usage| usage.total_tokens), Some(10));
+    }
+
+    #[tokio::test]
+    async fn legacy_completion_uses_real_http_upstream_when_channel_is_configured() {
+        let (base_url, request_rx) = spawn_mock_http_server(
+            "200 OK",
+            &[("content-type", "application/json")],
+            serde_json::json!({
+                "id": "cmpl-upstream",
+                "object": "text_completion",
+                "model": "gpt-4.1",
+                "choices": [{"text": "upstream completion reply", "index": 0, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
+            })
+            .to_string(),
+        )
+        .await;
+
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::LegacyCompletions);
+        request.channel.base_url = Some(base_url);
+        request.channel.credential = Some("sk-live".into());
+        request.body = RequestPayload::Json(
+            serde_json::json!({"prompt": "provider prompt text"}).to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let raw_request = request_rx.await.unwrap();
+        let raw_request_lower = raw_request.to_ascii_lowercase();
+        assert!(raw_request.starts_with("POST /v1/completions HTTP/1.1"));
+        assert!(raw_request_lower.contains("authorization: bearer sk-live"));
+
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["choices"][0]["text"], "upstream completion reply");
+        assert_eq!(json.usage.and_then(|usage| usage.total_tokens), Some(12));
+    }
+
+    #[tokio::test]
+    async fn embeddings_uses_real_http_upstream_when_channel_is_configured() {
+        let (base_url, request_rx) = spawn_mock_http_server(
+            "200 OK",
+            &[("content-type", "application/json")],
+            serde_json::json!({
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+                "model": "text-embedding-3-large",
+                "usage": {"prompt_tokens": 8, "total_tokens": 8}
+            })
+            .to_string(),
+        )
+        .await;
+
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::Embeddings);
+        request.channel.base_url = Some(base_url);
+        request.channel.credential = Some("sk-live".into());
+        request.body = RequestPayload::Json(
+            serde_json::json!({"input": "embed me"}).to_string(),
+        );
+
+        let response = provider.invoke(&dummy_context(), request).await.unwrap();
+        let raw_request = request_rx.await.unwrap();
+        let raw_request_lower = raw_request.to_ascii_lowercase();
+        assert!(raw_request.starts_with("POST /v1/embeddings HTTP/1.1"));
+        assert!(raw_request_lower.contains("authorization: bearer sk-live"));
+
+        let ProviderResponse::Json(json) = response else {
+            panic!("expected json response");
+        };
+        let payload: Value = serde_json::from_str(&json.payload).unwrap();
+        assert_eq!(payload["data"][0]["embedding"][0], 0.1);
+        assert_eq!(json.usage.and_then(|usage| usage.total_tokens), Some(8));
+    }
+
+    #[tokio::test]
+    async fn real_http_error_preserves_openai_error_envelope() {
+        let (base_url, request_rx) = spawn_mock_http_server(
+            "429 Too Many Requests",
+            &[
+                ("content-type", "application/json"),
+                ("x-request-id", "upstream-rate-1"),
+            ],
+            serde_json::json!({
+                "error": {
+                    "message": "upstream rate limited",
+                    "type": "insufficient_quota",
+                    "param": null,
+                    "code": "rate_limit_exceeded"
+                }
+            })
+            .to_string(),
+        )
+        .await;
+
+        let provider = OpenAiCompatibleProvider::default();
+        let mut request = dummy_request(OperationKind::ChatCompletions);
+        request.channel.base_url = Some(base_url);
+        request.channel.credential = Some("sk-live".into());
+        request.body = RequestPayload::Json(
+            serde_json::json!({
+                "messages": [{"role": "user", "content": "provider chat text"}]
+            })
+            .to_string(),
+        );
+
+        let err = provider.invoke(&dummy_context(), request).await.unwrap_err();
+        let raw_request = request_rx.await.unwrap();
+        let raw_request_lower = raw_request.to_ascii_lowercase();
+        assert!(raw_request.starts_with("POST /v1/chat/completions HTTP/1.1"));
+        assert!(raw_request_lower.contains("authorization: bearer sk-live"));
+        assert_eq!(err.http_status, Some(429));
+        assert_eq!(err.provider_code.as_deref(), Some("rate_limit_exceeded"));
+        assert_eq!(err.provider_type.as_deref(), Some("insufficient_quota"));
+        assert_eq!(err.provider_request_id.as_deref(), Some("upstream-rate-1"));
+        assert_eq!(err.upstream_error.as_ref().unwrap()["error"]["message"], "upstream rate limited");
+    }
 }
 
 impl Default for OpenAiCompatibleProvider {
@@ -596,6 +915,10 @@ impl Provider for OpenAiCompatibleProvider {
                 patch.rewrite_error(&mut error);
             }
             return Err(error);
+        }
+
+        if should_use_real_http(&request) {
+            return invoke_real_http(&request).await;
         }
 
         let response = match request.operation {
@@ -774,6 +1097,181 @@ fn list_models_response(request: &ProviderRequest) -> provider_core::JsonRespons
         }),
         Some(UsageSummary::default()),
     )
+}
+
+fn should_use_real_http(request: &ProviderRequest) -> bool {
+    request.channel.base_url.is_some()
+        && request.channel.credential.is_some()
+        && matches!(
+            request.operation,
+            OperationKind::ChatCompletions
+                | OperationKind::LegacyCompletions
+                | OperationKind::Responses
+                | OperationKind::ResponsesCompact
+                | OperationKind::Embeddings
+        )
+}
+
+async fn invoke_real_http(request: &ProviderRequest) -> ProviderResult<ProviderResponse> {
+    let base_url = request
+        .channel
+        .base_url
+        .as_deref()
+        .ok_or_else(|| ProviderError::bad_request("missing_base_url", "channel base_url is required"))?;
+    let credential = request
+        .channel
+        .credential
+        .as_deref()
+        .ok_or_else(|| ProviderError::authentication_error("missing_credential", "channel credential is required"))?;
+    let path = real_http_path(request.operation)
+        .ok_or_else(|| ProviderError::not_implemented("real http path not implemented for operation"))?;
+    let url = format!("{}{}", base_url.trim_end_matches('/'), path);
+
+    let client = reqwest::Client::builder()
+        .build()
+        .map_err(|err| ProviderError::upstream_failure("client_build_failed", format!("upstream client build failed: {err}")))?;
+
+    let mut builder = client
+        .request(real_http_method(request.operation), &url)
+        .bearer_auth(credential);
+
+    if let Some(timeout_ms) = request.options.timeout_ms {
+        builder = builder.timeout(Duration::from_millis(timeout_ms));
+    }
+
+    for (name, value) in &request.headers {
+        builder = builder.header(name, value);
+    }
+
+    match &request.body {
+        provider_core::RequestPayload::Json(body) => {
+            builder = builder
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.clone());
+        }
+        provider_core::RequestPayload::Raw(bytes) => {
+            builder = builder.body(bytes.clone());
+        }
+        provider_core::RequestPayload::Empty => {}
+        provider_core::RequestPayload::Multipart => {
+            return Err(ProviderError::not_implemented(
+                "real http multipart upstream path is not implemented",
+            ));
+        }
+    }
+
+    let response = builder.send().await.map_err(|err| {
+        ProviderError::upstream_failure("transport_error", format!("upstream request failed: {err}"))
+    })?;
+
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let content_type = headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
+    let provider_request_id = upstream_request_id(&headers);
+    let body = response.text().await.map_err(|err| {
+        ProviderError::upstream_failure("body_read_failed", format!("upstream body read failed: {err}"))
+    })?;
+
+    if (200..300).contains(&status) {
+        if matches!(request.options.stream_mode, kernel::StreamMode::Sse)
+            && content_type.contains("text/event-stream")
+        {
+            let completed = sse_body_has_done(&body) && !sse_body_has_error_event(&body);
+            return Ok(ProviderResponse::Stream(StreamResponse {
+                content_type,
+                usage: None,
+                body: Some(body),
+                completed,
+                finish_reason: Some(if completed { "stop" } else { "error" }.into()),
+                provider_request_id,
+            }));
+        }
+
+        return Ok(ProviderResponse::Json(provider_core::JsonResponse {
+            status,
+            usage: parse_usage_summary(&body),
+            payload: body,
+            provider_request_id,
+        }));
+    }
+
+    Err(map_real_http_error(status, provider_request_id, &body))
+}
+
+fn real_http_path(operation: OperationKind) -> Option<&'static str> {
+    match operation {
+        OperationKind::ChatCompletions => Some("/v1/chat/completions"),
+        OperationKind::LegacyCompletions => Some("/v1/completions"),
+        OperationKind::Responses | OperationKind::ResponsesCompact => Some("/v1/responses"),
+        OperationKind::Embeddings => Some("/v1/embeddings"),
+        _ => None,
+    }
+}
+
+fn real_http_method(_operation: OperationKind) -> reqwest::Method {
+    reqwest::Method::POST
+}
+
+fn upstream_request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    ["x-request-id", "request-id", "openai-request-id"]
+        .into_iter()
+        .find_map(|name| headers.get(name).and_then(|value| value.to_str().ok()))
+        .map(ToOwned::to_owned)
+}
+
+fn parse_usage_summary(payload: &str) -> Option<UsageSummary> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let usage = value.get("usage")?;
+    Some(UsageSummary {
+        prompt_tokens: usage.get("prompt_tokens").and_then(Value::as_u64),
+        completion_tokens: usage.get("completion_tokens").and_then(Value::as_u64),
+        total_tokens: usage.get("total_tokens").and_then(Value::as_u64),
+    })
+}
+
+fn map_real_http_error(
+    status: u16,
+    provider_request_id: Option<String>,
+    payload: &str,
+) -> ProviderError {
+    let upstream_value = serde_json::from_str::<Value>(payload)
+        .unwrap_or_else(|_| json!({ "error": { "message": payload } }));
+    let error_obj = upstream_value.get("error").cloned().unwrap_or_else(|| json!({}));
+    let provider_code = error_obj
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or("upstream_error")
+        .to_string();
+    let message = error_obj
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("upstream request failed")
+        .to_string();
+    let mut error = ProviderError::upstream_status(status, provider_code, message);
+    if let Some(provider_type) = error_obj.get("type").and_then(Value::as_str) {
+        error = error.with_provider_type(provider_type.to_string());
+    }
+    if let Some(provider_param) = error_obj.get("param").and_then(Value::as_str) {
+        error = error.with_provider_param(provider_param.to_string());
+    }
+    if let Some(provider_request_id) = provider_request_id {
+        error = error.with_provider_request_id(provider_request_id);
+    }
+    error.with_upstream_error(upstream_value)
+}
+
+fn sse_body_has_done(body: &str) -> bool {
+    body.split("\n\n")
+        .any(|block| block.lines().any(|line| line.trim() == "data: [DONE]"))
+}
+
+fn sse_body_has_error_event(body: &str) -> bool {
+    body.split("\n\n")
+        .any(|block| block.lines().any(|line| line.trim() == "event: error"))
 }
 
 fn retrieve_model_response(request: &ProviderRequest) -> provider_core::JsonResponse {

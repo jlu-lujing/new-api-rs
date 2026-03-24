@@ -50,6 +50,7 @@ impl StubChannelRepository {
                 priority: 10,
                 weight: 100,
                 base_url: Some("https://primary.invalid".into()),
+                credential: None,
             },
             ChannelSnapshot {
                 channel_id: 2,
@@ -59,6 +60,7 @@ impl StubChannelRepository {
                 priority: 8,
                 weight: 80,
                 base_url: Some("https://default.invalid".into()),
+                credential: None,
             },
             ChannelSnapshot {
                 channel_id: 3,
@@ -68,6 +70,7 @@ impl StubChannelRepository {
                 priority: 5,
                 weight: 50,
                 base_url: Some("https://fallback.invalid".into()),
+                credential: None,
             },
         ]
     }
@@ -944,6 +947,7 @@ mod tests {
                 priority: 1,
                 weight: 1,
                 base_url: None,
+                credential: None,
             }))
         }
 
@@ -961,6 +965,7 @@ mod tests {
                 priority: 10,
                 weight: 100,
                 base_url: Some("https://primary.invalid".into()),
+                credential: Some("sk-primary".into()),
             }])
         }
     }

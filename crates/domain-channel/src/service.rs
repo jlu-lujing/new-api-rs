@@ -62,7 +62,7 @@ impl ChannelSelectionService {
             .map(|snapshot| SelectedChannel {
                 selected_group: Self::infer_selected_group(policy, snapshot),
                 snapshot: snapshot.clone(),
-                concrete_key: None,
+                concrete_key: snapshot.credential.clone(),
                 key_index: None,
                 selected_by_affinity: false,
             });
@@ -300,6 +300,7 @@ mod tests {
             priority,
             weight,
             base_url: None,
+            credential: None,
         }
     }
 

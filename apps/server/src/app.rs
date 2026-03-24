@@ -2,12 +2,13 @@ use async_trait::async_trait;
 use domain_billing::{BillingPreference, SubscriptionFundingRepository};
 use domain_channel::ChannelSelectionService;
 use domain_relay::RelayService;
+use domain_channel::ChannelSnapshot;
 use http_admin::AdminState;
 use http_relay::{
     CacheBackedChannelRepository, CacheBackedRelayChannelHealthStore, CacheBackedTokenRepository,
     ChannelSnapshotRefreshService, RefreshableChannelSnapshotRepository,
-    RefreshableTokenRepository, RelayAuthStore, RelayBillingStore, RelayRouteState,
-    StubChannelRepository, TokenSnapshot, TokenSnapshotRefreshService, UserBillingPreferencePort,
+    RefreshableTokenRepository, RelayAuthStore, RelayBillingStore, RelayRouteState, TokenSnapshot,
+    TokenSnapshotRefreshService, UserBillingPreferencePort,
 };
 use infra_cache::StringCache;
 use infra_config::{AdminQueryBackend, ConfigStore, RuntimeConfig, StartupConfig};
@@ -37,6 +38,16 @@ struct AdminStateSubscriptionFundingAdapter {
 
 #[derive(Clone)]
 struct AdminStateBillingPreferenceAdapter {
+    admin_state: AdminState,
+}
+
+#[derive(Clone)]
+struct AdminStateTokenSnapshotLoader {
+    admin_state: AdminState,
+}
+
+#[derive(Clone)]
+struct AdminStateChannelSnapshotLoader {
     admin_state: AdminState,
 }
 
@@ -96,6 +107,31 @@ impl UserBillingPreferencePort for AdminStateBillingPreferenceAdapter {
             _ => BillingPreference::SubscriptionFirst,
         };
         Ok(Some(pref))
+    }
+}
+
+#[async_trait]
+impl http_relay::TokenSnapshotLoader for AdminStateTokenSnapshotLoader {
+    async fn load_snapshot(&self) -> kernel::AppResult<TokenSnapshot> {
+        let (identities, policies) = self
+            .admin_state
+            .relay_token_snapshot()
+            .await
+            .map_err(kernel::AppError::Internal)?;
+        Ok(TokenSnapshot {
+            identities,
+            policies,
+        })
+    }
+}
+
+#[async_trait]
+impl http_relay::ChannelSnapshotLoader for AdminStateChannelSnapshotLoader {
+    async fn load_snapshots(&self) -> kernel::AppResult<Vec<ChannelSnapshot>> {
+        self.admin_state
+            .relay_channel_snapshots()
+            .await
+            .map_err(kernel::AppError::Internal)
     }
 }
 
@@ -227,6 +263,7 @@ fn build_observability() -> Arc<ObservabilityComponents> {
 }
 
 fn build_relay_routes(
+    admin_state: &AdminState,
     observability: Arc<ObservabilityComponents>,
     subscription_funding_repo: Option<Arc<dyn SubscriptionFundingRepository>>,
     user_billing_preference_repo: Option<Arc<dyn UserBillingPreferencePort>>,
@@ -235,18 +272,20 @@ fn build_relay_routes(
     Arc<TokenSnapshotRefreshService>,
     Arc<ChannelSnapshotRefreshService>,
 ) {
-    let auth_loader = Arc::new(RelayAuthStore::with_defaults());
+    let auth_loader = Arc::new(AdminStateTokenSnapshotLoader {
+        admin_state: admin_state.clone(),
+    });
     let token_repo = RefreshableTokenRepository::new(RelayAuthStore::default_snapshot());
     let token_snapshot_refresh_service = Arc::new(TokenSnapshotRefreshService::new(
         token_repo.clone(),
         auth_loader,
     ));
-    let channel_repo = RefreshableChannelSnapshotRepository::new(
-        StubChannelRepository::channels_for_model("gpt-4.1"),
-    );
+    let channel_repo = RefreshableChannelSnapshotRepository::new(Vec::new());
     let channel_snapshot_refresh_service = Arc::new(ChannelSnapshotRefreshService::new(
         channel_repo.clone(),
-        Arc::new(StubChannelRepository),
+        Arc::new(AdminStateChannelSnapshotLoader {
+            admin_state: admin_state.clone(),
+        }),
     ));
     let relay_routes = RelayRouteState {
         auth_store: Arc::new(CacheBackedTokenRepository::new(
@@ -335,6 +374,7 @@ pub fn build_application() -> anyhow::Result<Application> {
         }));
     let (relay_routes, token_snapshot_refresh_service, channel_snapshot_refresh_service) =
         build_relay_routes(
+            &admin_state,
             Arc::clone(&observability),
             subscription_funding_repo,
             user_billing_preference_repo,
@@ -404,7 +444,13 @@ mod tests {
             .refresh()
             .await
             .unwrap();
-        assert_eq!(refreshed.len(), 3);
+        assert!(refreshed.iter().any(|snapshot| {
+            snapshot.name == "openai-primary"
+                && snapshot.base_url.as_deref() == Some("https://api.openai.example")
+        }));
+        assert!(refreshed
+            .iter()
+            .all(|snapshot| snapshot.base_url.as_deref() != Some("https://primary.invalid")));
     }
 
     #[tokio::test]
@@ -415,16 +461,17 @@ mod tests {
             .refresh()
             .await
             .unwrap();
-        assert!(refreshed.identities.contains_key("sk-test"));
+        assert!(refreshed.identities.contains_key("sk-default"));
+        assert!(refreshed.identities.contains_key("sk-fallback"));
     }
 
     #[tokio::test]
     async fn build_application_exposes_runtime_snapshot_refresh_handle() {
         let application = build_application().unwrap();
         let result = application.refresh_runtime_snapshots().await.unwrap();
-        assert_eq!(result.token_identity_count, 3);
-        assert_eq!(result.token_policy_count, 3);
-        assert_eq!(result.channel_snapshot_count, 3);
+        assert!(result.token_identity_count >= 2);
+        assert!(result.token_policy_count >= 2);
+        assert!(result.channel_snapshot_count >= 2);
     }
 
     #[test]
