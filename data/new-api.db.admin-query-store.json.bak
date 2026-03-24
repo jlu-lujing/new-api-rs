@@ -1,0 +1,297 @@
+{
+  "admin.users.list": [
+    {
+      "default_group": "default",
+      "groups": [
+        "default",
+        "fallback"
+      ],
+      "id": 1,
+      "role": "admin",
+      "username": "admin"
+    },
+    {
+      "default_group": "default",
+      "groups": [
+        "default",
+        "fallback"
+      ],
+      "id": 1000,
+      "role": "root",
+      "username": "root"
+    }
+  ],
+  "admin.user_subscriptions.list": [
+    {
+      "cycle": "Monthly",
+      "id": 1,
+      "plan_id": 1,
+      "state": "Active",
+      "user_id": 1000
+    },
+    {
+      "cycle": "Monthly",
+      "id": 2,
+      "plan_id": 1,
+      "state": "Active",
+      "user_id": 1
+    }
+  ],
+  "admin.subscription_plans.list": [
+    {
+      "id": 1,
+      "name": "basic",
+      "quota_amount": 100,
+      "status": "Active"
+    },
+    {
+      "id": 2,
+      "name": "pro",
+      "quota_amount": 1000,
+      "status": "Draft"
+    }
+  ],
+  "admin.channels.list": [
+    {
+      "base_url": null,
+      "credential": null,
+      "credentials": [],
+      "group": "default",
+      "id": 1,
+      "models": [
+        "gpt-4.1",
+        "gpt-4o"
+      ],
+      "name": "openai-primary",
+      "priority": 10,
+      "status": "enabled",
+      "weight": 100
+    },
+    {
+      "base_url": null,
+      "credential": null,
+      "credentials": [],
+      "group": "fallback",
+      "id": 2,
+      "models": [
+        "claude-3-7-sonnet"
+      ],
+      "name": "anthropic-fallback",
+      "priority": 10,
+      "status": "enabled",
+      "weight": 100
+    },
+    {
+      "base_url": "https://ops-priority.invalid",
+      "credential": null,
+      "credentials": [],
+      "group": "default",
+      "id": 3,
+      "models": [
+        "gpt-4.1"
+      ],
+      "name": "ops-priority-channel",
+      "priority": 99,
+      "status": "enabled",
+      "weight": 999
+    },
+    {
+      "base_url": "https://ops-priority-2.invalid",
+      "credential": null,
+      "credentials": [],
+      "group": "default",
+      "id": 4,
+      "models": [
+        "gpt-4.1"
+      ],
+      "name": "ops-priority-channel-2",
+      "priority": 199,
+      "status": "enabled",
+      "weight": 1999
+    },
+    {
+      "base_url": "https://credential-channel.invalid",
+      "credential": "secret-upstream-key",
+      "credentials": [],
+      "group": "default",
+      "id": 5,
+      "models": [
+        "gpt-4.1"
+      ],
+      "name": "credential-channel",
+      "priority": 299,
+      "status": "enabled",
+      "weight": 2999
+    },
+    {
+      "base_url": "https://selected-key.invalid",
+      "credential": "selected-key-secret",
+      "credentials": [],
+      "group": "default",
+      "id": 6,
+      "models": [
+        "gpt-4.1"
+      ],
+      "name": "selected-key-channel",
+      "priority": 399,
+      "status": "enabled",
+      "weight": 3999
+    },
+    {
+      "base_url": "https://domain-selected-key.invalid",
+      "credential": "domain-selected-key-secret",
+      "credentials": [],
+      "group": "default",
+      "id": 7,
+      "models": [
+        "gpt-4.1"
+      ],
+      "name": "domain-selected-key-channel",
+      "priority": 499,
+      "status": "enabled",
+      "weight": 4999
+    },
+    {
+      "base_url": "https://multi-key.invalid",
+      "credential": null,
+      "credentials": [
+        "multi-key-1"
+      ],
+      "group": "default",
+      "id": 8,
+      "models": [
+        "gpt-4.1"
+      ],
+      "name": "multi-key-channel",
+      "priority": 599,
+      "status": "enabled",
+      "weight": 5999
+    }
+  ],
+  "admin.vendors.list": [
+    {
+      "description": "OpenAI",
+      "id": 1,
+      "name": "openai"
+    },
+    {
+      "description": "Anthropic",
+      "id": 2,
+      "name": "anthropic"
+    },
+    {
+      "description": "Google",
+      "id": 3,
+      "name": "google"
+    }
+  ],
+  "admin.options.list": [
+    {
+      "key": "Notice",
+      "value": "Rust rewrite bootstrap notice"
+    },
+    {
+      "key": "SystemName",
+      "value": "new-api-rust"
+    },
+    {
+      "key": "AboutTitle",
+      "value": "New API Rust"
+    },
+    {
+      "key": "AboutDescription",
+      "value": "Compatibility-oriented backend rewrite bootstrap"
+    },
+    {
+      "key": "Initialized",
+      "value": "true"
+    }
+  ],
+  "admin.tokens.list": [
+    {
+      "group": "default",
+      "id": 1,
+      "key": "sk-default",
+      "name": "default-token",
+      "status": "enabled"
+    },
+    {
+      "group": "fallback",
+      "id": 2,
+      "key": "sk-fallback",
+      "name": "fallback-token",
+      "status": "enabled"
+    }
+  ],
+  "admin.logs.list": [
+    {
+      "id": 1,
+      "model": "gpt-4.1",
+      "quota": 42,
+      "status": "success",
+      "user": "root"
+    },
+    {
+      "id": 2,
+      "model": "claude-3-7-sonnet",
+      "quota": 18,
+      "status": "success",
+      "user": "root"
+    },
+    {
+      "id": 3,
+      "model": "channel:create:ops-priority-channel",
+      "quota": 0,
+      "status": "success",
+      "user": "root"
+    },
+    {
+      "id": 4,
+      "model": "channel:create:ops-priority-channel-2",
+      "quota": 0,
+      "status": "success",
+      "user": "root"
+    },
+    {
+      "id": 5,
+      "model": "channel:create:credential-channel",
+      "quota": 0,
+      "status": "success",
+      "user": "root"
+    },
+    {
+      "id": 6,
+      "model": "channel:create:selected-key-channel",
+      "quota": 0,
+      "status": "success",
+      "user": "root"
+    },
+    {
+      "id": 7,
+      "model": "channel:create:domain-selected-key-channel",
+      "quota": 0,
+      "status": "success",
+      "user": "root"
+    }
+  ],
+  "admin.models.list": [
+    {
+      "id": 1,
+      "name": "gpt-4.1",
+      "status": "Enabled",
+      "vendor_id": 1
+    },
+    {
+      "id": 2,
+      "name": "claude-3-7-sonnet",
+      "status": "Enabled",
+      "vendor_id": 2
+    },
+    {
+      "id": 3,
+      "name": "gemini-2.5-pro",
+      "status": "Enabled",
+      "vendor_id": 3
+    }
+  ]
+}
