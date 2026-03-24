@@ -1,15 +1,17 @@
+use async_trait::async_trait;
 use domain_channel::ChannelSelectionService;
 use domain_relay::RelayService;
-use http_admin::AdminState;
+use http_admin::{AdminRuntimeSync, AdminState};
 use http_relay::{
     CacheBackedChannelRepository, CacheBackedRelayChannelHealthStore, CacheBackedTokenRepository,
-    ChannelSnapshotRefreshService, RefreshableChannelSnapshotRepository,
-    RefreshableTokenRepository, RelayAuthStore, RelayBillingStore, RelayRouteState,
+    ChannelSnapshotRefreshService, DbChannelSnapshotLoader, DbTokenSnapshotLoader,
+    RefreshableChannelSnapshotRepository, RefreshableTokenRepository, RelayAuthStore,
+    RelayBillingStore, RelayRouteState,
     StubChannelRepository, TokenSnapshot, TokenSnapshotRefreshService,
 };
 use infra_cache::StringCache;
 use infra_config::{AdminQueryBackend, ConfigStore, RuntimeConfig, StartupConfig};
-use infra_db::DbPools;
+use infra_db::{DbPools, InMemoryQueryStore};
 use infra_observability::{ObservabilityComponents, RequestIdGenerator};
 use integration_codex::{CodexCredentialRefreshService, CodexOAuthService, CodexUsageService};
 use provider_anthropic::AnthropicProvider;
@@ -32,6 +34,22 @@ const SERVICE_NAME: &str = "new-api-rust";
 pub struct RuntimeSnapshotRefreshService {
     pub token: Arc<TokenSnapshotRefreshService>,
     pub channel: Arc<ChannelSnapshotRefreshService>,
+}
+
+#[derive(Clone)]
+struct ServerAdminRuntimeSync {
+    runtime_snapshot_refresh_service: Arc<RuntimeSnapshotRefreshService>,
+}
+
+#[async_trait]
+impl AdminRuntimeSync for ServerAdminRuntimeSync {
+    async fn refresh_after_channel_write(&self) -> Result<(), String> {
+        self.runtime_snapshot_refresh_service
+            .refresh_all()
+            .await
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,24 +174,31 @@ fn build_observability() -> Arc<ObservabilityComponents> {
 }
 
 fn build_relay_routes(
+    relay_pools: DbPools,
     observability: Arc<ObservabilityComponents>,
 ) -> (
     RelayRouteState,
     Arc<TokenSnapshotRefreshService>,
     Arc<ChannelSnapshotRefreshService>,
 ) {
-    let auth_loader = Arc::new(RelayAuthStore::with_defaults());
-    let token_repo = RefreshableTokenRepository::new(RelayAuthStore::default_snapshot());
+    let token_loader = Arc::new(DbTokenSnapshotLoader::new(relay_pools.clone()));
+    let token_repo = RefreshableTokenRepository::new(
+        token_loader
+            .load_snapshot_sync()
+            .unwrap_or_else(|_| RelayAuthStore::default_snapshot()),
+    );
     let token_snapshot_refresh_service = Arc::new(TokenSnapshotRefreshService::new(
         token_repo.clone(),
-        auth_loader,
+        token_loader,
     ));
-    let channel_repo = RefreshableChannelSnapshotRepository::new(
-        StubChannelRepository::channels_for_model("gpt-4.1"),
-    );
+    let channel_loader = Arc::new(DbChannelSnapshotLoader::new(relay_pools));
+    let initial_channel_snapshots = channel_loader
+        .load_snapshots_sync()
+        .unwrap_or_else(|_| StubChannelRepository::channels_for_model("gpt-4.1"));
+    let channel_repo = RefreshableChannelSnapshotRepository::new(initial_channel_snapshots);
     let channel_snapshot_refresh_service = Arc::new(ChannelSnapshotRefreshService::new(
         channel_repo.clone(),
-        Arc::new(StubChannelRepository),
+        channel_loader,
     ));
     let relay_routes = RelayRouteState {
         auth_store: Arc::new(CacheBackedTokenRepository::new(
@@ -202,15 +227,106 @@ fn build_relay_routes(
     )
 }
 
-fn build_admin_state(startup: &StartupConfig) -> AdminState {
+fn build_runtime_db_pools(startup: &StartupConfig) -> DbPools {
     let pools = DbPools::from_dsns(startup.primary_dsn.clone(), startup.log_dsn.clone());
     match startup.admin_query_backend {
-        AdminQueryBackend::Memory => AdminState::with_db(pools),
-        AdminQueryBackend::File => {
-            AdminState::with_file_db(pools, build_admin_query_store_path(startup))
+        AdminQueryBackend::Memory => {
+            pools.with_query_store(InMemoryQueryStore::new(http_admin_seed_rows()))
         }
-        AdminQueryBackend::SqlStub => AdminState::with_sql_stub_db(pools),
+        AdminQueryBackend::File => pools.with_file_query_store(
+            build_admin_query_store_path(startup),
+            http_admin_seed_rows(),
+        ),
+        AdminQueryBackend::SqlStub => pools.with_sql_stub_query_backend(http_admin_seed_rows()),
     }
+}
+
+fn build_admin_state(startup: &StartupConfig) -> (AdminState, DbPools) {
+    let pools = build_runtime_db_pools(startup);
+    let admin_state = match startup.admin_query_backend {
+        AdminQueryBackend::Memory => AdminState::with_db(pools.clone()),
+        AdminQueryBackend::File => AdminState::with_file_db(
+            DbPools::from_dsns(startup.primary_dsn.clone(), startup.log_dsn.clone()),
+            build_admin_query_store_path(startup),
+        ),
+        AdminQueryBackend::SqlStub => AdminState::with_sql_stub_db(pools.clone()),
+    };
+
+    (admin_state, pools)
+}
+
+fn http_admin_seed_rows() -> std::collections::HashMap<String, Vec<serde_json::Value>> {
+    use serde_json::json;
+    std::collections::HashMap::from([
+        (
+            "admin.tokens.list".to_string(),
+            vec![
+                json!({"id": 1, "name": "default-token", "key": "sk-default", "group": "default", "status": "enabled"}),
+                json!({"id": 2, "name": "fallback-token", "key": "sk-fallback", "group": "fallback", "status": "enabled"}),
+            ],
+        ),
+        (
+            "admin.channels.list".to_string(),
+            vec![
+                json!({"id": 1, "name": "openai-primary", "group": "default", "status": "enabled", "models": ["gpt-4.1", "gpt-4o"], "priority": 10, "weight": 100, "base_url": "https://channel-1.invalid", "credentials": ["openai-primary-key"]}),
+                json!({"id": 2, "name": "anthropic-fallback", "group": "fallback", "status": "enabled", "models": ["claude-3-7-sonnet"], "priority": 5, "weight": 50, "base_url": "https://channel-2.invalid", "credentials": ["anthropic-fallback-key"]}),
+            ],
+        ),
+        (
+            "admin.models.list".to_string(),
+            vec![
+                json!({"id": 1, "name": "gpt-4.1", "vendor_id": 1, "status": "Enabled"}),
+                json!({"id": 2, "name": "claude-3-7-sonnet", "vendor_id": 2, "status": "Enabled"}),
+                json!({"id": 3, "name": "gemini-2.5-pro", "vendor_id": 3, "status": "Enabled"}),
+            ],
+        ),
+        (
+            "admin.vendors.list".to_string(),
+            vec![
+                json!({"id": 1, "name": "openai", "description": "OpenAI"}),
+                json!({"id": 2, "name": "anthropic", "description": "Anthropic"}),
+                json!({"id": 3, "name": "google", "description": "Google"}),
+            ],
+        ),
+        (
+            "admin.users.list".to_string(),
+            vec![
+                json!({"id": 1, "username": "admin", "role": "admin", "default_group": "default", "groups": ["default", "fallback"]}),
+                json!({"id": 1000, "username": "root", "role": "root", "default_group": "default", "groups": ["default", "fallback"]}),
+            ],
+        ),
+        (
+            "admin.subscription_plans.list".to_string(),
+            vec![
+                json!({"id": 1, "name": "basic", "quota_amount": 100, "status": "Active"}),
+                json!({"id": 2, "name": "pro", "quota_amount": 1000, "status": "Draft"}),
+            ],
+        ),
+        (
+            "admin.user_subscriptions.list".to_string(),
+            vec![
+                json!({"id": 1, "user_id": 1000, "plan_id": 1, "state": "Active", "cycle": "Monthly"}),
+                json!({"id": 2, "user_id": 1, "plan_id": 1, "state": "Active", "cycle": "Monthly"}),
+            ],
+        ),
+        (
+            "admin.options.list".to_string(),
+            vec![
+                json!({"key": "Notice", "value": "Rust rewrite bootstrap notice"}),
+                json!({"key": "SystemName", "value": "new-api-rust"}),
+                json!({"key": "AboutTitle", "value": "New API Rust"}),
+                json!({"key": "AboutDescription", "value": "Compatibility-oriented backend rewrite bootstrap"}),
+                json!({"key": "Initialized", "value": "true"}),
+            ],
+        ),
+        (
+            "admin.logs.list".to_string(),
+            vec![
+                json!({"id": 1, "model": "gpt-4.1", "user": "root", "quota": 42, "status": "success"}),
+                json!({"id": 2, "model": "claude-3-7-sonnet", "user": "root", "quota": 18, "status": "success"}),
+            ],
+        ),
+    ])
 }
 
 #[cfg(not(test))]
@@ -250,18 +366,21 @@ fn build_admin_query_store_path(startup: &StartupConfig) -> PathBuf {
 
 pub fn build_application() -> anyhow::Result<Application> {
     let startup = StartupConfig::load()?;
-    let admin_state = build_admin_state(&startup);
+    let (admin_state, relay_pools) = build_admin_state(&startup);
     let runtime = RuntimeConfig::load();
     let worker_runtime = WorkerRuntimeSettings::from(&runtime);
-    let config_store = ConfigStore::new(startup, runtime);
+    let config_store = ConfigStore::new(startup.clone(), runtime);
     let service_name = build_service_name();
     let observability = build_observability();
     let (relay_routes, token_snapshot_refresh_service, channel_snapshot_refresh_service) =
-        build_relay_routes(Arc::clone(&observability));
+        build_relay_routes(relay_pools, Arc::clone(&observability));
     let runtime_snapshot_refresh_service = Arc::new(RuntimeSnapshotRefreshService::new(
         token_snapshot_refresh_service.clone(),
         channel_snapshot_refresh_service.clone(),
     ));
+    let admin_state = admin_state.with_runtime_sync(Arc::new(ServerAdminRuntimeSync {
+        runtime_snapshot_refresh_service: runtime_snapshot_refresh_service.clone(),
+    }));
 
     Ok(Application {
         service_name: Arc::clone(&service_name),
@@ -334,15 +453,16 @@ mod tests {
             .refresh()
             .await
             .unwrap();
-        assert!(refreshed.identities.contains_key("sk-test"));
+        assert!(refreshed.identities.contains_key("sk-default"));
+        assert!(refreshed.identities.contains_key("sk-fallback"));
     }
 
     #[tokio::test]
     async fn build_application_exposes_runtime_snapshot_refresh_handle() {
         let application = build_application().unwrap();
         let result = application.refresh_runtime_snapshots().await.unwrap();
-        assert_eq!(result.token_identity_count, 3);
-        assert_eq!(result.token_policy_count, 3);
+        assert_eq!(result.token_identity_count, 2);
+        assert_eq!(result.token_policy_count, 2);
         assert_eq!(result.channel_snapshot_count, 3);
     }
 
@@ -382,7 +502,7 @@ mod tests {
 
     #[tokio::test]
     async fn build_admin_state_uses_startup_dsns() {
-        let admin_state = build_admin_state(&StartupConfig {
+        let (admin_state, _) = build_admin_state(&StartupConfig {
             admin_query_backend: AdminQueryBackend::File,
             admin_query_store_path: Some("/tmp/custom-admin-query-store.json".into()),
             primary_dsn: "sqlite://custom-admin.db".into(),
@@ -440,7 +560,7 @@ mod tests {
 
     #[tokio::test]
     async fn build_admin_state_supports_memory_backend() {
-        let admin_state = build_admin_state(&StartupConfig {
+        let (admin_state, _) = build_admin_state(&StartupConfig {
             admin_query_backend: AdminQueryBackend::Memory,
             ..StartupConfig::default()
         });
@@ -469,7 +589,7 @@ mod tests {
 
     #[tokio::test]
     async fn build_admin_state_supports_sql_stub_backend() {
-        let admin_state = build_admin_state(&StartupConfig {
+        let (admin_state, _) = build_admin_state(&StartupConfig {
             admin_query_backend: AdminQueryBackend::SqlStub,
             ..StartupConfig::default()
         });
@@ -812,7 +932,7 @@ mod tests {
             ..StartupConfig::default()
         };
 
-        let first_state = build_admin_state(&startup);
+        let (first_state, _) = build_admin_state(&startup);
         let first_app = http_admin::router_with_state(first_state);
 
         let create_token_request = axum::http::Request::builder()
@@ -930,7 +1050,7 @@ mod tests {
 
         std::fs::write(&query_store_path, "{bad-json").unwrap();
 
-        let recovered_state = build_admin_state(&startup);
+        let (recovered_state, _) = build_admin_state(&startup);
         let recovered_app = http_admin::router_with_state(recovered_state);
         let status_request = axum::http::Request::builder()
             .uri("/api/status")
@@ -1034,7 +1154,7 @@ mod tests {
             ..StartupConfig::default()
         };
 
-        let first_state = build_admin_state(&startup);
+        let (first_state, _) = build_admin_state(&startup);
         let first_app = http_admin::router_with_state(first_state);
         let create_token_request = axum::http::Request::builder()
             .method("POST")
@@ -1054,7 +1174,7 @@ mod tests {
         let create_token_response = first_app.oneshot(create_token_request).await.unwrap();
         assert_eq!(create_token_response.status(), axum::http::StatusCode::CREATED);
 
-        let second_state = build_admin_state(&startup);
+        let (second_state, _) = build_admin_state(&startup);
         let second_app = http_admin::router_with_state(second_state);
         let status_request = axum::http::Request::builder()
             .uri("/api/status")

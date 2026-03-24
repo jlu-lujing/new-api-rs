@@ -222,29 +222,16 @@ pub(crate) async fn load_selection_candidates(
 ) -> kernel::AppResult<Vec<ChannelSnapshot>> {
     let target_model = policy.target_model.as_deref().unwrap_or(model);
     let mut snapshots = state.channel_repo.list_by_model(target_model).await?;
-    let using_group = policy
-        .using_group
-        .clone()
-        .or_else(|| policy.user_group.clone())
-        .unwrap_or_else(|| "default".to_string());
 
     if let Some(channel_id) = policy.specific_channel_id {
-        if !snapshots
-            .iter()
-            .any(|snapshot| snapshot.channel_id == channel_id)
-        {
-            snapshots.insert(
-                0,
-                ChannelSnapshot {
-                    channel_id,
-                    name: format!("{model}-specific-{channel_id}"),
-                    groups: vec![using_group],
-                    models: vec![target_model.to_string()],
-                    priority: 50,
-                    weight: 100,
-                    base_url: Some("https://specific.invalid".to_string()),
-                },
-            );
+        if let Some(snapshot) = state.channel_repo.find_by_id(channel_id).await? {
+            let supports_target = snapshot.supports_model(target_model);
+            let already_listed = snapshots
+                .iter()
+                .any(|candidate| candidate.channel_id == channel_id);
+            if supports_target && !already_listed {
+                snapshots.insert(0, snapshot);
+            }
         }
     }
 
@@ -283,8 +270,8 @@ fn build_selected_channel(snapshot: &ChannelSnapshot) -> SelectedChannel {
     SelectedChannel {
         selected_group: snapshot.groups.first().cloned(),
         snapshot: snapshot.clone(),
-        concrete_key: None,
-        key_index: None,
+        concrete_key: snapshot.credentials.first().cloned(),
+        key_index: if snapshot.credentials.is_empty() { None } else { Some(0) },
         selected_by_affinity: false,
     }
 }
@@ -541,7 +528,7 @@ pub(crate) async fn execute_json_operation_for_provider<T: Serialize>(
                 channel_id: snapshot.channel_id,
                 provider_kind,
                 base_url: snapshot.base_url.clone(),
-                credential: None,
+                credential: snapshot.credentials.first().cloned(),
             },
             payload,
         ) {
@@ -1019,8 +1006,8 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(channels.first().map(|c| c.channel_id), Some(99));
-        assert!(channels.iter().any(|c| c.groups.iter().any(|g| g == "vip")));
+        assert_eq!(channels.first().map(|c| c.channel_id), Some(1));
+        assert!(!channels.iter().any(|c| c.channel_id == 99));
         assert!(
             channels
                 .iter()
@@ -1150,6 +1137,8 @@ mod tests {
     #[tokio::test]
     async fn stream_response_emits_event_stream_and_consume_event() {
         let state = test_state();
+        let user_before = state.billing_store.current_user_quota_value(1).await;
+        let token_before = state.billing_store.current_token_quota_value(1).await;
         let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
@@ -1186,6 +1175,8 @@ mod tests {
 
         let billing = state.billing_store.snapshot_billing_events().await;
         assert!(billing.iter().any(|entry| entry.starts_with("consume:")));
+        assert_eq!(state.billing_store.current_user_quota_value(1).await, user_before - 35);
+        assert_eq!(state.billing_store.current_token_quota_value(1).await, token_before - 35);
     }
 
     #[tokio::test]
@@ -1282,6 +1273,8 @@ mod tests {
     #[tokio::test]
     async fn interrupted_stream_with_usage_settles_and_records_interruption() {
         let state = test_state();
+        let user_before = state.billing_store.current_user_quota_value(1).await;
+        let token_before = state.billing_store.current_token_quota_value(1).await;
         let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
@@ -1310,11 +1303,15 @@ mod tests {
         let billing = state.billing_store.snapshot_billing_events().await;
         assert!(billing.iter().any(|entry| entry.starts_with("consume:")));
         assert!(!billing.iter().any(|entry| entry.starts_with("refund:")));
+        assert_eq!(state.billing_store.current_user_quota_value(1).await, user_before - 35);
+        assert_eq!(state.billing_store.current_token_quota_value(1).await, token_before - 35);
     }
 
     #[tokio::test]
     async fn interrupted_stream_without_usage_refunds_and_records_interruption() {
         let state = test_state();
+        let user_before = state.billing_store.current_user_quota_value(1).await;
+        let token_before = state.billing_store.current_token_quota_value(1).await;
         let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
@@ -1342,11 +1339,15 @@ mod tests {
         }));
         let billing = state.billing_store.snapshot_billing_events().await;
         assert!(billing.iter().any(|entry| entry.starts_with("refund:")));
+        assert_eq!(state.billing_store.current_user_quota_value(1).await, user_before);
+        assert_eq!(state.billing_store.current_token_quota_value(1).await, token_before);
     }
 
     #[tokio::test]
     async fn realtime_response_settles_zero_and_records_event() {
         let state = test_state();
+        let user_before = state.billing_store.current_user_quota_value(1).await;
+        let token_before = state.billing_store.current_token_quota_value(1).await;
         let response = execute_json_operation_for_provider(
             &state,
             ProviderKind::OpenAiCompatible,
@@ -1366,6 +1367,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let billing = state.billing_store.snapshot_billing_events().await;
         assert!(billing.iter().any(|entry| entry.ends_with(":0")));
+        assert_eq!(state.billing_store.current_user_quota_value(1).await, user_before);
+        assert_eq!(state.billing_store.current_token_quota_value(1).await, token_before);
         let events = state.observability.snapshot_request_events().await;
         assert!(events.iter().any(|event| {
             event

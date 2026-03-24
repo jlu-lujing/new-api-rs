@@ -20,6 +20,11 @@ pub(crate) struct ChannelItem {
     group: String,
     status: String,
     models: Vec<String>,
+    priority: i64,
+    weight: u32,
+    base_url: Option<String>,
+    credential: Option<String>,
+    credentials: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -36,6 +41,10 @@ pub(crate) struct ChannelMutation {
     name: String,
     group: String,
     models: Vec<String>,
+    priority: Option<i64>,
+    weight: Option<u32>,
+    base_url: Option<String>,
+    credential: Option<String>,
 }
 
 pub async fn list_channels(State(state): State<AdminState>) -> Response {
@@ -82,8 +91,10 @@ pub async fn create_channel(
     Json(body): Json<ChannelMutation>,
 ) -> Response {
     let actor_name = actor_name(&headers);
+    let priority = body.priority.unwrap_or(10);
+    let weight = body.weight.unwrap_or(100);
     let channel = AdminWriteService
-        .create_channel(&state, actor_name, body.name, body.group, body.models)
+        .create_channel(&state, actor_name, body.name, body.group, body.models, priority, weight, body.base_url, body.credential)
         .await;
     let channel = match or_internal(channel, "channel repository failure") {
         Ok(channel) => channel,
@@ -98,6 +109,10 @@ pub async fn create_channel(
         )
         .await;
     }
+    if let Err(err) = state.runtime_sync.refresh_after_channel_write().await {
+        return or_internal::<ChannelItem, String>(Err(err), "channel runtime refresh failure")
+            .unwrap_err();
+    }
     created("created", ChannelItem::from(channel)).into_response()
 }
 
@@ -110,8 +125,10 @@ pub async fn update_channel(
         return bad_request("channel id is required").into_response();
     };
     let actor_name = actor_name(&headers);
+    let priority = body.priority.unwrap_or(10);
+    let weight = body.weight.unwrap_or(100);
     let channel = AdminWriteService
-        .update_channel(&state, actor_name, id, body.name, body.group, body.models)
+        .update_channel(&state, actor_name, id, body.name, body.group, body.models, priority, weight, body.base_url, body.credential)
         .await;
     let channel = match or_internal(channel, "channel repository failure") {
         Ok(channel) => channel,
@@ -130,6 +147,10 @@ pub async fn update_channel(
         )
         .await;
     }
+    if let Err(err) = state.runtime_sync.refresh_after_channel_write().await {
+        return or_internal::<ChannelItem, String>(Err(err), "channel runtime refresh failure")
+            .unwrap_err();
+    }
     (
         StatusCode::OK,
         Json(ApiEnvelope::with_message("updated", ChannelItem::from(channel))),
@@ -145,6 +166,11 @@ impl From<crate::admin_service::AdminChannelView> for ChannelItem {
             group: value.group,
             status: value.status,
             models: value.models,
+            priority: value.priority,
+            weight: value.weight,
+            base_url: value.base_url,
+            credential: value.credential,
+            credentials: value.credentials,
         }
     }
 }
@@ -157,6 +183,11 @@ impl From<AdminChannelRecord> for ChannelItem {
             group: value.group,
             status: value.status,
             models: value.models,
+            priority: value.priority,
+            weight: value.weight,
+            base_url: value.base_url,
+            credential: value.credential,
+            credentials: value.credentials,
         }
     }
 }
@@ -201,7 +232,10 @@ mod tests {
                     serde_json::json!({
                         "name": "gemini-primary",
                         "group": "default",
-                        "models": ["gemini-2.5-pro"]
+                        "models": ["gemini-2.5-pro"],
+                        "priority": 9,
+                        "weight": 80,
+                        "base_url": "https://gemini-primary.invalid"
                     })
                     .to_string(),
                 ),
@@ -213,6 +247,8 @@ mod tests {
         let payload: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["data"]["name"], "gemini-primary");
         assert_eq!(payload["data"]["models"][0], "gemini-2.5-pro");
+        assert_eq!(payload["data"]["priority"], 9);
+        assert_eq!(payload["data"]["base_url"], "https://gemini-primary.invalid");
 
         let list = app
             .oneshot(admin_request("GET", "/api/channel", Body::empty()))
@@ -248,7 +284,10 @@ mod tests {
                         "id": 999,
                         "name": "ghost-channel",
                         "group": "ops",
-                        "models": ["gpt-4.1"]
+                        "models": ["gpt-4.1"],
+                        "priority": 1,
+                        "weight": 1,
+                        "base_url": "https://ghost.invalid"
                     })
                     .to_string(),
                 ),
@@ -286,6 +325,10 @@ mod tests {
             _name: String,
             _group: String,
             _models: Vec<String>,
+            _priority: i64,
+            _weight: u32,
+            _base_url: Option<String>,
+            _credential: Option<String>,
         ) -> Result<AdminChannelRecord, String> {
             Err("boom".into())
         }
@@ -296,6 +339,10 @@ mod tests {
             _name: String,
             _group: String,
             _models: Vec<String>,
+            _priority: i64,
+            _weight: u32,
+            _base_url: Option<String>,
+            _credential: Option<String>,
         ) -> Result<Option<AdminChannelRecord>, String> {
             Err("boom".into())
         }

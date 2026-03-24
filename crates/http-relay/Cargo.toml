@@ -12,6 +12,7 @@ domain-billing = { path = "../domain-billing" }
 domain-channel = { path = "../domain-channel" }
 domain-user = { path = "../domain-user" }
 domain-relay = { path = "../domain-relay" }
+infra-db = { path = "../infra-db" }
 infra-cache = { path = "../infra-cache" }
 infra-observability = { path = "../infra-observability" }
 kernel = { path = "../kernel" }

@@ -4,6 +4,7 @@ use axum::Router;
 use domain_billing::{BillingLogRepository, TokenQuotaRepository, UserQuotaRepository};
 use domain_channel::{ChannelRepository, ChannelSelectionService, ChannelSnapshot};
 use domain_relay::RelayService;
+use infra_db::{DbPools, QueryKey};
 use domain_user::{TokenIdentity, TokenPolicy, TokenRepository};
 use infra_cache::StringCache;
 use infra_observability::{ObservabilityComponents, RequestIdGenerator};
@@ -29,6 +30,9 @@ pub struct TokenSnapshot {
 #[derive(Clone, Default)]
 pub struct StubChannelRepository;
 
+pub const ADMIN_CHANNELS_LIST_QUERY: QueryKey = QueryKey::new("admin.channels.list");
+pub const ADMIN_TOKENS_LIST_QUERY: QueryKey = QueryKey::new("admin.tokens.list");
+
 impl StubChannelRepository {
     pub fn channels_for_model(model: &str) -> Vec<ChannelSnapshot> {
         vec![
@@ -40,6 +44,7 @@ impl StubChannelRepository {
                 priority: 10,
                 weight: 100,
                 base_url: Some("https://primary.invalid".into()),
+                credentials: vec![],
             },
             ChannelSnapshot {
                 channel_id: 2,
@@ -49,6 +54,7 @@ impl StubChannelRepository {
                 priority: 8,
                 weight: 80,
                 base_url: Some("https://default.invalid".into()),
+                credentials: vec![],
             },
             ChannelSnapshot {
                 channel_id: 3,
@@ -58,6 +64,7 @@ impl StubChannelRepository {
                 priority: 5,
                 weight: 50,
                 base_url: Some("https://fallback.invalid".into()),
+                credentials: vec![],
             },
         ]
     }
@@ -89,6 +96,79 @@ pub trait ChannelSnapshotLoader: Send + Sync {
 impl ChannelSnapshotLoader for StubChannelRepository {
     async fn load_snapshots(&self) -> AppResult<Vec<ChannelSnapshot>> {
         Ok(Self::channels_for_model("gpt-4.1"))
+    }
+}
+
+#[derive(Clone)]
+pub struct DbChannelSnapshotLoader {
+    pools: DbPools,
+}
+
+impl DbChannelSnapshotLoader {
+    pub fn new(pools: DbPools) -> Self {
+        Self { pools }
+    }
+
+    pub fn load_snapshots_sync(&self) -> AppResult<Vec<ChannelSnapshot>> {
+        let rows = match self.load_channel_rows() {
+            Ok(rows) => rows,
+            Err(_) => return Ok(StubChannelRepository::channels_for_model("gpt-4.1")),
+        };
+        let snapshots = rows
+            .into_iter()
+            .filter(|row| row.status == "enabled")
+            .map(Self::to_snapshot)
+            .collect::<Vec<_>>();
+
+        if snapshots.is_empty() {
+            Ok(StubChannelRepository::channels_for_model("gpt-4.1"))
+        } else {
+            Ok(snapshots)
+        }
+    }
+
+    fn load_channel_rows(&self) -> Result<Vec<RelayAdminChannelRow>, String> {
+        self.pools
+            .query_rows_as::<RelayAdminChannelRow>(ADMIN_CHANNELS_LIST_QUERY.as_str())
+    }
+
+    fn to_snapshot(row: RelayAdminChannelRow) -> ChannelSnapshot {
+        ChannelSnapshot {
+            channel_id: row.id,
+            name: row.name,
+            groups: vec![row.group],
+            models: row.models,
+            priority: row.priority,
+            weight: row.weight,
+            base_url: row.base_url,
+            credentials: if row.credentials.is_empty() {
+                row.credential.into_iter().collect()
+            } else {
+                row.credentials
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RelayAdminChannelRow {
+    id: i64,
+    name: String,
+    group: String,
+    status: String,
+    models: Vec<String>,
+    priority: i64,
+    weight: u32,
+    base_url: Option<String>,
+    credential: Option<String>,
+    #[serde(default)]
+    credentials: Vec<String>,
+}
+
+#[async_trait]
+impl ChannelSnapshotLoader for DbChannelSnapshotLoader {
+    async fn load_snapshots(&self) -> AppResult<Vec<ChannelSnapshot>> {
+        self.load_snapshots_sync()
     }
 }
 
@@ -283,6 +363,79 @@ impl TokenSnapshotLoader for RelayAuthStore {
             identities: self.token_identities.as_ref().clone(),
             policies: self.token_policies.as_ref().clone(),
         })
+    }
+}
+
+#[derive(Clone)]
+pub struct DbTokenSnapshotLoader {
+    pools: DbPools,
+}
+
+impl DbTokenSnapshotLoader {
+    pub fn new(pools: DbPools) -> Self {
+        Self { pools }
+    }
+
+    pub fn load_snapshot_sync(&self) -> AppResult<TokenSnapshot> {
+        let rows = match self
+            .pools
+            .query_rows_as::<RelayAdminTokenRow>(ADMIN_TOKENS_LIST_QUERY.as_str())
+        {
+            Ok(rows) => rows,
+            Err(_) => return Ok(RelayAuthStore::default_snapshot()),
+        };
+
+        let enabled_rows = rows
+            .into_iter()
+            .filter(|row| row.status == "enabled")
+            .collect::<Vec<_>>();
+
+        if enabled_rows.is_empty() {
+            return Ok(RelayAuthStore::default_snapshot());
+        }
+
+        let mut identities = HashMap::new();
+        let mut policies = HashMap::new();
+
+        for row in enabled_rows {
+            identities.insert(
+                row.key.clone(),
+                TokenIdentity {
+                    token_id: row.id,
+                    token_name: Some(row.name.clone()),
+                    token_group: Some(row.group.clone()),
+                    specific_channel_id: None,
+                },
+            );
+            policies.insert(
+                row.key,
+                TokenPolicy {
+                    cross_group_retry: row.group == "fallback",
+                    model_limits: Vec::new(),
+                },
+            );
+        }
+
+        Ok(TokenSnapshot {
+            identities,
+            policies,
+        })
+    }
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RelayAdminTokenRow {
+    id: i64,
+    name: String,
+    key: String,
+    group: String,
+    status: String,
+}
+
+#[async_trait]
+impl TokenSnapshotLoader for DbTokenSnapshotLoader {
+    async fn load_snapshot(&self) -> AppResult<TokenSnapshot> {
+        self.load_snapshot_sync()
     }
 }
 
@@ -886,6 +1039,7 @@ mod tests {
                 priority: 1,
                 weight: 1,
                 base_url: None,
+                credentials: vec![],
             }))
         }
 
@@ -903,6 +1057,7 @@ mod tests {
                 priority: 10,
                 weight: 100,
                 base_url: Some("https://primary.invalid".into()),
+                credentials: vec!["primary-credential".into()],
             }])
         }
     }

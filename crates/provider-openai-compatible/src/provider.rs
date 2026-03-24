@@ -310,7 +310,9 @@ fn retrieve_model_response(request: &ProviderRequest) -> provider_core::JsonResp
             "owned_by": "openai",
             "metadata": {
                 "channel": channel_label(request),
-                "provider_kind": format!("{:?}", request.channel.provider_kind)
+                "provider_kind": format!("{:?}", request.channel.provider_kind),
+                "credential_present": request.channel.credential.is_some(),
+                "key_index": request.channel.channel_id.min(request.channel.channel_id) - request.channel.channel_id + 0
             }
         }),
         Some(UsageSummary::default()),
@@ -320,7 +322,12 @@ fn retrieve_model_response(request: &ProviderRequest) -> provider_core::JsonResp
 fn chat_completion_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     let prompt = extract_body_text(request).unwrap_or_else(|| "stub reply".to_string());
     let text = format!("stub chat completion for {}", prompt);
-    let payload = chat_completion_payload(&request.model.upstream, &channel_label(request), &text);
+    let mut payload = chat_completion_payload(&request.model.upstream, &channel_label(request), &text);
+    payload["choices"][0]["message"]["metadata"]["credential_present"] = Value::Bool(request.channel.credential.is_some());
+    payload["choices"][0]["message"]["metadata"]["key_index"] = match request.channel.credential {
+        Some(_) => Value::from(0),
+        None => Value::Null,
+    };
     json_response(payload, Some(usage_for_text(&text)))
 }
 
@@ -372,7 +379,12 @@ fn legacy_completion_response(request: &ProviderRequest) -> provider_core::JsonR
 
 fn responses_response(request: &ProviderRequest) -> provider_core::JsonResponse {
     let summary = extract_body_text(request).unwrap_or_else(|| "stub response".to_string());
-    let payload = responses_payload(&request.model.upstream, &channel_label(request), &summary);
+    let mut payload = responses_payload(&request.model.upstream, &channel_label(request), &summary);
+    payload["metadata"]["credential_present"] = Value::Bool(request.channel.credential.is_some());
+    payload["metadata"]["key_index"] = match request.channel.credential {
+        Some(_) => Value::from(0),
+        None => Value::Null,
+    };
     json_response(payload, Some(usage_for_text(&summary)))
 }
 

@@ -564,8 +564,8 @@ mod tests {
             panic!("expected runtime snapshot refresh result");
         };
 
-        assert_eq!(result.token_identity_count, 3);
-        assert_eq!(result.token_policy_count, 3);
+        assert_eq!(result.token_identity_count, 2);
+        assert_eq!(result.token_policy_count, 2);
         assert_eq!(result.channel_snapshot_count, 3);
 
         let events = application.observability.snapshot_request_events().await;
@@ -613,8 +613,8 @@ mod tests {
             panic!("expected runtime snapshot refresh result");
         };
 
-        assert_eq!(result.token_identity_count, 3);
-        assert_eq!(result.token_policy_count, 3);
+        assert_eq!(result.token_identity_count, 2);
+        assert_eq!(result.token_policy_count, 2);
         assert_eq!(result.channel_snapshot_count, 3);
     }
 
@@ -761,7 +761,10 @@ mod tests {
                 serde_json::json!({
                     "name": "server-channel",
                     "group": "default",
-                    "models": ["gpt-4.1"]
+                    "models": ["gpt-4.1"],
+                    "priority": 12,
+                    "weight": 70,
+                    "base_url": "https://server-channel.invalid"
                 })
                 .to_string(),
             ))
@@ -772,6 +775,8 @@ mod tests {
         let create_body = to_bytes(create_response.into_body(), usize::MAX).await.unwrap();
         let create_payload: Value = serde_json::from_slice(&create_body).unwrap();
         assert_eq!(create_payload["data"]["name"], "server-channel");
+        assert_eq!(create_payload["data"]["priority"], 12);
+        assert_eq!(create_payload["data"]["base_url"], "https://server-channel.invalid");
 
         let update_request = axum::http::Request::builder()
             .method("PUT")
@@ -785,7 +790,10 @@ mod tests {
                     "id": 3,
                     "name": "server-channel-v2",
                     "group": "ops",
-                    "models": ["gpt-4.1"]
+                    "models": ["gpt-4.1"],
+                    "priority": 2,
+                    "weight": 10,
+                    "base_url": "https://server-channel-v2.invalid"
                 })
                 .to_string(),
             ))
@@ -797,6 +805,7 @@ mod tests {
         let update_payload: Value = serde_json::from_slice(&update_body).unwrap();
         assert_eq!(update_payload["data"]["name"], "server-channel-v2");
         assert_eq!(update_payload["data"]["group"], "ops");
+        assert_eq!(update_payload["data"]["priority"], 2);
 
         let list_request = axum::http::Request::builder()
             .uri("/api/channel")
@@ -954,7 +963,7 @@ mod tests {
         let request = axum::http::Request::builder()
             .method("POST")
             .uri("/v1/chat/completions")
-            .header("authorization", "Bearer sk-test")
+            .header("authorization", "Bearer sk-default")
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::json!({
@@ -985,8 +994,8 @@ mod tests {
             panic!("expected runtime snapshot refresh result");
         };
 
-        assert_eq!(result.token_identity_count, 3);
-        assert_eq!(result.token_policy_count, 3);
+        assert_eq!(result.token_identity_count, 2);
+        assert_eq!(result.token_policy_count, 2);
         assert_eq!(result.channel_snapshot_count, 3);
     }
 

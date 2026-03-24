@@ -11,6 +11,8 @@ pub struct ChannelSnapshot {
     pub priority: i64,
     pub weight: u32,
     pub base_url: Option<String>,
+    #[serde(default)]
+    pub credentials: Vec<String>,
 }
 
 impl ChannelSnapshot {
@@ -78,6 +80,7 @@ mod tests {
             priority: 10,
             weight: 100,
             base_url: Some("https://example.invalid".into()),
+            credentials: vec!["cred-example".into()],
         }
     }
 

@@ -2,14 +2,25 @@
 
 ## Guiding Principle
 
-Develop crates in the order that minimizes interface churn and gets the first real relay path working as early as possible.
+Develop in the order that minimizes interface churn, preserves the current crate architecture, and
+turns the existing partial backend into a progressively working gateway.
 
 That means:
 
 - define stable shared contracts first
-- build the core relay domain before broad feature coverage
-- wire one provider end to end before expanding to all vendors
-- delay admin and non-core platform features until the relay path is healthy
+- harden the core relay path before chasing broad feature coverage
+- wire one reliable provider path end to end before deepening all vendors equally
+- strengthen persistence only after the route and service seams are stable enough
+- expand admin and platform features after the gateway path is healthy
+
+## Operating Rule
+
+For this repository, roadmap progress is considered real only when each phase has:
+
+- code changes merged into the runtime path
+- passing verification (`cargo test` or relevant crate tests)
+- manual QA against the actual feature or endpoint
+- documentation updated where runtime behavior changed
 
 ## Recommended Crate Order
 
@@ -231,20 +242,93 @@ Definition of done:
 - asynchronous task submission and retrieval have domain support
 - queue-backed worker execution is available where needed
 
+## Execution Phases From The Current Repository State
+
+The repository is no longer at day-zero. The next work should therefore be executed as the phases
+below rather than restarting from greenfield assumptions.
+
+### Phase A — Documentation and execution scaffolding
+
+Goal:
+
+- make architecture and roadmap documents reflect the current codebase and the actual parity target
+
+Definition of done:
+
+- `docs/architecture.md` describes current runtime composition and major remaining gaps
+- `docs/development-roadmap.md` defines executable milestones and verification expectations
+
+### Phase B — Relay routing realism
+
+Goal:
+
+- remove the strongest remaining stub assumptions from the default relay path
+
+Definition of done:
+
+- default runtime relay channel data is not sourced only from hardcoded stub channels
+- relay request execution uses repository-backed or refresh-backed channel state
+- manual QA proves the main relay route still works after the routing change
+
+### Phase C — Billing lifecycle integration
+
+Goal:
+
+- move the relay path closer to upstream semantics for reserve, settle, and refund behavior
+
+Definition of done:
+
+- relay execution records billing decisions through explicit reserve/settle/refund flow
+- success and failure paths are tested
+- manual QA shows observable billing-side behavior on an executed request path
+
+### Phase D — Persistence hardening
+
+Goal:
+
+- strengthen the current `infra-db` seam toward more durable and less stub-shaped runtime behavior
+
+Definition of done:
+
+- admin/runtime storage behavior is no longer predominantly seeded-only
+- file and/or stronger backend behavior is covered by tests
+- status output still reflects active backend metadata correctly
+
+### Phase E — Provider and control-plane expansion
+
+Goal:
+
+- deepen provider fidelity and close the highest-value admin/control-plane gaps
+
+Definition of done:
+
+- at least the primary provider families support realistic request/response normalization paths
+- admin resources needed to operate the gateway are repository-backed and writable where required
+
+### Phase F — Async and platform parity
+
+Goal:
+
+- centralize background flows and task-oriented capability where the upstream backend depends on them
+
+Definition of done:
+
+- worker-backed sync flows are managed from the runtime path
+- async/task seams have domain support and verifiable behavior where implemented
+
 ## Recommended Execution Strategy
 
-If the team wants the fastest path to business value, follow this sequence:
+From the current repository state, the fastest path to business value is:
 
-1. finish the core contracts
-2. finish the core relay domain
-3. finish one real provider
-4. finish the relay HTTP path
-5. finish server composition
-6. expand providers
-7. harden admin and persistence
-8. add async and platform integrations
+1. finish docs and phase definitions
+2. harden relay routing inputs
+3. integrate billing lifecycle into the relay runtime path
+4. harden persistence and admin durability
+5. deepen provider fidelity
+6. expand task/async/platform support
 
-This sequence avoids spending too much time on admin scaffolding or database plumbing before the main relay path is proven.
+This sequence uses the current working runtime as the base and avoids overinvesting in peripheral
+areas before the gateway path is strong.
 
 ## Progress Notes
 
@@ -273,6 +357,8 @@ The repository has now moved partway through the roadmap:
 
 Remaining major gaps are:
 
-- replacing the in-memory query store with a real execution backend
-- deciding how far token/channel persistence should move toward true database implementations
+- replacing the in-memory query store with a stronger execution backend
+- removing the remaining hardcoded relay routing assumptions from app composition
+- integrating fuller billing lifecycle behavior into relay execution
 - broadening provider fidelity beyond stub-normalized responses
+- deciding how far persistence should move toward true database implementations in this phase

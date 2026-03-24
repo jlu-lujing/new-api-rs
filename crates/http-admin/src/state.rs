@@ -8,6 +8,7 @@ use crate::repository::{
     AdminOptionRecord, AdminOptionRepository, AdminTokenRecord, AdminTokenRepository,
     MemoryAdminChannelRepository, MemoryAdminTokenRepository,
 };
+use async_trait::async_trait;
 use crate::{
     channel_db::DbBackedChannelRepository, model_db::DbBackedModelRepository,
     log_db::DbBackedLogRepository, option_db::DbBackedOptionRepository,
@@ -35,9 +36,25 @@ pub struct AdminState {
     pub(crate) option_repo: Arc<dyn AdminOptionRepository>,
     pub(crate) log_repo: Arc<dyn AdminLogRepository>,
     pub(crate) db_pools: Option<DbPools>,
+    pub(crate) runtime_sync: Arc<dyn AdminRuntimeSync>,
     backend_label: &'static str,
     persistent: bool,
     backend_path: Option<String>,
+}
+
+#[async_trait]
+pub trait AdminRuntimeSync: Send + Sync {
+    async fn refresh_after_channel_write(&self) -> Result<(), String>;
+}
+
+#[derive(Debug, Default)]
+struct NoopAdminRuntimeSync;
+
+#[async_trait]
+impl AdminRuntimeSync for NoopAdminRuntimeSync {
+    async fn refresh_after_channel_write(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 impl AdminState {
@@ -65,6 +82,7 @@ impl AdminState {
             log_repo: Arc::new(DbBackedLogRepository::new(default_pools.clone())),
             subscription_repo: Arc::new(DbBackedSubscriptionRepository::new(default_pools)),
             db_pools: None,
+            runtime_sync: Arc::new(NoopAdminRuntimeSync),
             backend_label: "custom",
             persistent: false,
             backend_path: None,
@@ -118,6 +136,7 @@ impl AdminState {
             log_repo: Arc::new(DbBackedLogRepository::new(pools.clone())),
             subscription_repo: Arc::new(DbBackedSubscriptionRepository::new(pools.clone())),
             db_pools: Some(pools),
+            runtime_sync: Arc::new(NoopAdminRuntimeSync),
             backend_label: "mixed",
             persistent: false,
             backend_path: None,
@@ -143,10 +162,16 @@ impl AdminState {
             option_repo: Arc::new(DbBackedOptionRepository::new(pools.clone())),
             log_repo: Arc::new(DbBackedLogRepository::new(pools.clone())),
             db_pools: Some(pools),
+            runtime_sync: Arc::new(NoopAdminRuntimeSync),
             backend_label,
             persistent,
             backend_path,
         }
+    }
+
+    pub fn with_runtime_sync(mut self, runtime_sync: Arc<dyn AdminRuntimeSync>) -> Self {
+        self.runtime_sync = runtime_sync;
+        self
     }
 
     fn default_db_pools() -> DbPools {
@@ -236,6 +261,10 @@ impl AdminState {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<AdminChannelRecord, String> {
         self.run_transaction(move |executor| {
             let record = executor.mutate_rows_as_for::<AdminChannelRecord, _, _>(
@@ -248,6 +277,11 @@ impl AdminState {
                         group,
                         status: "enabled".into(),
                         models,
+                        priority,
+                        weight,
+                        base_url,
+                        credentials: credential.into_iter().collect(),
+                        credential: None,
                     };
                     rows.push(record.clone());
                     Ok(record)
@@ -271,6 +305,10 @@ impl AdminState {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<Option<AdminChannelRecord>, String> {
         self.run_transaction(move |executor| {
             let record = executor.mutate_rows_as_for::<AdminChannelRecord, _, _>(
@@ -280,6 +318,11 @@ impl AdminState {
                         channel.name = name;
                         channel.group = group;
                         channel.models = models;
+                        channel.priority = priority;
+                        channel.weight = weight;
+                        channel.base_url = base_url;
+                        channel.credentials = credential.into_iter().collect();
+                        channel.credential = None;
                         return Ok(Some(channel.clone()));
                     }
                     Ok(None)
@@ -511,7 +554,15 @@ mod tests {
 
         let created_channel = state
             .channel_repo
-            .create_channel("persist-channel".into(), "ops".into(), vec!["gpt-4.1".into()])
+            .create_channel(
+                "persist-channel".into(),
+                "ops".into(),
+                vec!["gpt-4.1".into()],
+                7,
+                60,
+                Some("https://persist-channel.invalid".into()),
+                Some("persist-channel-key".into()),
+            )
             .await
             .unwrap();
         assert_eq!(created_channel.id, 3);

@@ -273,6 +273,7 @@ dependencies = [
  "domain-relay",
  "domain-user",
  "infra-cache",
+ "infra-db",
  "infra-observability",
  "kernel",
  "provider-anthropic",
@@ -443,6 +444,7 @@ name = "new-api-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "domain-channel",
  "domain-relay",

@@ -15,6 +15,7 @@ mod vendor_db;
 use axum::Router;
 mod routes;
 pub use state::AdminState;
+pub use state::AdminRuntimeSync;
 
 pub fn router() -> Router {
     router_with_state(AdminState::default())

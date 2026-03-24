@@ -19,6 +19,24 @@ pub struct AdminChannelRecord {
     pub group: String,
     pub status: String,
     pub models: Vec<String>,
+    #[serde(default = "default_channel_priority")]
+    pub priority: i64,
+    #[serde(default = "default_channel_weight")]
+    pub weight: u32,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub credential: Option<String>,
+    #[serde(default)]
+    pub credentials: Vec<String>,
+}
+
+const fn default_channel_priority() -> i64 {
+    10
+}
+
+const fn default_channel_weight() -> u32 {
+    100
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +76,10 @@ pub trait AdminChannelRepository: Send + Sync {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<AdminChannelRecord, String>;
     async fn update_channel(
         &self,
@@ -65,6 +87,10 @@ pub trait AdminChannelRepository: Send + Sync {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<Option<AdminChannelRecord>, String>;
 }
 
@@ -182,6 +208,11 @@ impl MemoryAdminChannelRepository {
                     group: "default".into(),
                     status: "enabled".into(),
                     models: vec!["gpt-4.1".into(), "gpt-4o".into()],
+                    priority: 10,
+                    weight: 100,
+                    base_url: Some("https://channel-1.invalid".into()),
+                    credential: Some("openai-primary-key".into()),
+                    credentials: vec!["openai-primary-key".into()],
                 },
                 AdminChannelRecord {
                     id: 2,
@@ -189,6 +220,11 @@ impl MemoryAdminChannelRepository {
                     group: "fallback".into(),
                     status: "enabled".into(),
                     models: vec!["claude-3-7-sonnet".into()],
+                    priority: 5,
+                    weight: 50,
+                    base_url: Some("https://channel-2.invalid".into()),
+                    credential: Some("anthropic-fallback-key".into()),
+                    credentials: vec!["anthropic-fallback-key".into()],
                 },
             ])),
         }
@@ -216,6 +252,10 @@ impl AdminChannelRepository for MemoryAdminChannelRepository {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<AdminChannelRecord, String> {
         let mut store = self.store.write().map_err(lock_err)?;
         let id = next_id(store.iter().map(|channel| channel.id));
@@ -225,6 +265,11 @@ impl AdminChannelRepository for MemoryAdminChannelRepository {
             group,
             status: "enabled".into(),
             models,
+            priority,
+            weight,
+            base_url,
+            credentials: credential.into_iter().collect(),
+            credential: None,
         };
         store.push(record.clone());
         Ok(record)
@@ -236,12 +281,21 @@ impl AdminChannelRepository for MemoryAdminChannelRepository {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<Option<AdminChannelRecord>, String> {
         let mut store = self.store.write().map_err(lock_err)?;
         if let Some(channel) = store.iter_mut().find(|channel| channel.id == id) {
             channel.name = name;
             channel.group = group;
             channel.models = models;
+            channel.priority = priority;
+            channel.weight = weight;
+            channel.base_url = base_url;
+            channel.credentials = credential.into_iter().collect();
+            channel.credential = None;
             return Ok(Some(channel.clone()));
         }
         Ok(None)
@@ -435,16 +489,21 @@ mod tests {
     async fn channel_repo_persists_mutations() {
         let repo = MemoryAdminChannelRepository::seeded();
         let created = repo
-            .create_channel("gemini-primary".into(), "default".into(), vec!["gemini-2.5-pro".into()])
+            .create_channel("gemini-primary".into(), "default".into(), vec!["gemini-2.5-pro".into()], 9, 80, Some("https://channel-3.invalid".into()), Some("gemini-key".into()))
             .await
             .unwrap();
         assert_eq!(created.id, 3);
+        assert_eq!(created.priority, 9);
 
         let updated = repo
-            .update_channel(3, "gemini-primary-v2".into(), "ops".into(), vec!["gemini-2.5-pro".into()])
+            .update_channel(3, "gemini-primary-v2".into(), "ops".into(), vec!["gemini-2.5-pro".into()], 4, 20, Some("https://channel-3b.invalid".into()), Some("gemini-key-v2".into()))
             .await
             .unwrap();
-        assert_eq!(updated.unwrap().group, "ops");
+        let updated = updated.unwrap();
+        assert_eq!(updated.group, "ops");
+        assert_eq!(updated.priority, 4);
+        assert_eq!(updated.base_url.as_deref(), Some("https://channel-3b.invalid"));
+        assert_eq!(updated.credentials.first().map(String::as_str), Some("gemini-key-v2"));
         assert_eq!(repo.list_channels().await.unwrap().len(), 3);
     }
 }

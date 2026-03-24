@@ -108,6 +108,19 @@ where
 
         let source = self.select_source(input.preference);
 
+        if input.reserve_amount > 0 {
+            self.deps
+                .user_quota_repo
+                .decrease_quota(input.actor_id, input.reserve_amount)
+                .await?;
+            if let Some(token_id) = input.token_id {
+                self.deps
+                    .token_quota_repo
+                    .decrease_token_quota(token_id, input.reserve_amount)
+                    .await?;
+            }
+        }
+
         Ok(BillingSession::new(
             input.actor_id,
             input.token_id,
@@ -118,7 +131,32 @@ where
     }
 
     async fn settle(&self, session: &mut BillingSession, actual_amount: i64) -> AppResult<()> {
+        let delta = actual_amount - session.reserved_amount;
         session.mark_settled(actual_amount);
+        if delta > 0 {
+            self.deps
+                .user_quota_repo
+                .decrease_quota(session.actor_id, delta)
+                .await?;
+            if let Some(token_id) = session.token_id {
+                self.deps
+                    .token_quota_repo
+                    .decrease_token_quota(token_id, delta)
+                    .await?;
+            }
+        } else if delta < 0 {
+            let refund_amount = -delta;
+            self.deps
+                .user_quota_repo
+                .increase_quota(session.actor_id, refund_amount)
+                .await?;
+            if let Some(token_id) = session.token_id {
+                self.deps
+                    .token_quota_repo
+                    .increase_token_quota(token_id, refund_amount)
+                    .await?;
+            }
+        }
         self.deps
             .billing_log_repo
             .record_consume(
@@ -133,6 +171,18 @@ where
     async fn refund(&self, session: &mut BillingSession) -> AppResult<()> {
         let amount = session.settled_amount.unwrap_or(session.reserved_amount);
         session.mark_refunded();
+        if amount > 0 {
+            self.deps
+                .user_quota_repo
+                .increase_quota(session.actor_id, amount)
+                .await?;
+            if let Some(token_id) = session.token_id {
+                self.deps
+                    .token_quota_repo
+                    .increase_token_quota(token_id, amount)
+                    .await?;
+            }
+        }
         self.deps
             .billing_log_repo
             .record_refund(

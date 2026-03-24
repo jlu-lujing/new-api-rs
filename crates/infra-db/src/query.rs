@@ -1,4 +1,4 @@
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -204,7 +204,9 @@ impl FileQueryStore {
 
     fn load_rows(&self) -> Result<HashMap<String, Vec<Value>>, String> {
         if !self.path.exists() {
-            return Ok((*self.seed_rows).clone());
+            let seeded = (*self.seed_rows).clone();
+            self.persist_rows_without_backup(&seeded)?;
+            return Ok(seeded);
         }
         let contents = std::fs::read_to_string(&*self.path)
             .map_err(|err| format!("failed to read query store file {:?}: {err}", self.path))?;
@@ -219,7 +221,10 @@ impl FileQueryStore {
                     ));
                 }
                 let backup_contents = std::fs::read_to_string(&backup_path).map_err(|err| {
-                    format!("failed to read backup query store file {:?}: {err}", backup_path)
+                    format!(
+                        "failed to read backup query store file {:?}: {err}",
+                        backup_path
+                    )
                 })?;
                 let recovered_rows = serde_json::from_str::<HashMap<String, Vec<Value>>>(
                     &backup_contents,
@@ -240,7 +245,10 @@ impl FileQueryStore {
         self.persist_rows_with_backup(rows, true)
     }
 
-    fn persist_rows_without_backup(&self, rows: &HashMap<String, Vec<Value>>) -> Result<(), String> {
+    fn persist_rows_without_backup(
+        &self,
+        rows: &HashMap<String, Vec<Value>>,
+    ) -> Result<(), String> {
         self.persist_rows_with_backup(rows, false)
     }
 
@@ -263,8 +271,12 @@ impl FileQueryStore {
                 .unwrap_or("json")
         ));
         let backup_path = self.backup_path();
-        std::fs::write(&tmp_path, contents)
-            .map_err(|err| format!("failed to write temp query store file {:?}: {err}", tmp_path))?;
+        std::fs::write(&tmp_path, contents).map_err(|err| {
+            format!(
+                "failed to write temp query store file {:?}: {err}",
+                tmp_path
+            )
+        })?;
         if write_backup && self.path.exists() {
             std::fs::copy(&*self.path, &backup_path).map_err(|err| {
                 format!(
@@ -273,8 +285,12 @@ impl FileQueryStore {
                 )
             })?;
         }
-        std::fs::rename(&tmp_path, &*self.path)
-            .map_err(|err| format!("failed to move temp query store file {:?} -> {:?}: {err}", tmp_path, self.path))
+        std::fs::rename(&tmp_path, &*self.path).map_err(|err| {
+            format!(
+                "failed to move temp query store file {:?} -> {:?}: {err}",
+                tmp_path, self.path
+            )
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -312,15 +328,13 @@ impl QueryBackend for FileQueryStore {
 #[cfg(test)]
 mod tests {
     use super::{FileQueryStore, InMemoryQueryStore, QueryBackend, QueryKey, SqlStubQueryBackend};
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
     use std::collections::HashMap;
 
     #[test]
     fn query_store_returns_rows_by_name() {
-        let store = InMemoryQueryStore::default().with_rows(
-            "models.list",
-            vec![json!({"id": 1, "name": "gpt-4.1"})],
-        );
+        let store = InMemoryQueryStore::default()
+            .with_rows("models.list", vec![json!({"id": 1, "name": "gpt-4.1"})]);
         let rows = store.query_rows("models.list").unwrap();
         assert_eq!(rows[0]["name"], "gpt-4.1");
         assert!(store.query_rows("missing").is_none());
@@ -328,10 +342,8 @@ mod tests {
 
     #[test]
     fn query_store_can_deserialize_rows() {
-        let store = InMemoryQueryStore::default().with_rows(
-            "models.list",
-            vec![json!({"id": 1, "name": "gpt-4.1"})],
-        );
+        let store = InMemoryQueryStore::default()
+            .with_rows("models.list", vec![json!({"id": 1, "name": "gpt-4.1"})]);
         let rows = store
             .query_rows_as::<std::collections::BTreeMap<String, Value>>("models.list")
             .unwrap();
@@ -532,7 +544,10 @@ mod tests {
         assert_eq!(rows[0]["name"], "sql-stub-model");
 
         store
-            .replace_rows("models.list", vec![json!({"id": 2, "name": "sql-stub-next"})])
+            .replace_rows(
+                "models.list",
+                vec![json!({"id": 2, "name": "sql-stub-next"})],
+            )
             .unwrap();
         let rows = store.query_rows("models.list").unwrap();
         assert_eq!(rows[0]["name"], "sql-stub-next");

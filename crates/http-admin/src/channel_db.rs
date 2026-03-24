@@ -34,6 +34,10 @@ impl AdminChannelRepository for DbBackedChannelRepository {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<AdminChannelRecord, String> {
         db_support::mutate_rows(&self.pools, ADMIN_CHANNELS_LIST_QUERY, |rows: &mut Vec<AdminChannelRecord>| {
             let id = rows.iter().map(|channel| channel.id).max().unwrap_or_default() + 1;
@@ -43,6 +47,11 @@ impl AdminChannelRepository for DbBackedChannelRepository {
                 group,
                 status: "enabled".into(),
                 models,
+                priority,
+                weight,
+                base_url,
+                credentials: credential.into_iter().collect(),
+                credential: None,
             };
             rows.push(record.clone());
             Ok(record)
@@ -55,12 +64,21 @@ impl AdminChannelRepository for DbBackedChannelRepository {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<Option<AdminChannelRecord>, String> {
         db_support::mutate_rows(&self.pools, ADMIN_CHANNELS_LIST_QUERY, |rows: &mut Vec<AdminChannelRecord>| {
             if let Some(channel) = rows.iter_mut().find(|channel| channel.id == id) {
                 channel.name = name;
                 channel.group = group;
                 channel.models = models;
+                channel.priority = priority;
+                channel.weight = weight;
+                channel.base_url = base_url;
+                channel.credentials = credential.into_iter().collect();
+                channel.credential = None;
                 return Ok(Some(channel.clone()));
             }
             Ok(None)
@@ -86,7 +104,10 @@ mod tests {
                     "name": "openai-primary",
                     "group": "default",
                     "status": "enabled",
-                    "models": ["gpt-4.1"]
+                    "models": ["gpt-4.1"],
+                    "priority": 10,
+                    "weight": 100,
+                    "base_url": "https://channel-1.invalid"
                 })],
             ),
         );
@@ -106,25 +127,31 @@ mod tests {
                     "name": "openai-primary",
                     "group": "default",
                     "status": "enabled",
-                    "models": ["gpt-4.1"]
+                    "models": ["gpt-4.1"],
+                    "priority": 10,
+                    "weight": 100,
+                    "base_url": "https://channel-1.invalid"
                 })],
             ),
         );
         let repo = DbBackedChannelRepository::new(pools);
 
         let created = repo
-            .create_channel("gemini-primary".into(), "default".into(), vec!["gemini-2.5-pro".into()])
+            .create_channel("gemini-primary".into(), "default".into(), vec!["gemini-2.5-pro".into()], 9, 80, Some("https://channel-2.invalid".into()), Some("gemini-key".into()))
             .await
             .unwrap();
         assert_eq!(created.id, 2);
         assert_eq!(repo.list_channels().await.unwrap().len(), 2);
+        assert_eq!(created.priority, 9);
 
         let updated = repo
-            .update_channel(2, "gemini-primary-v2".into(), "ops".into(), vec!["gemini-2.5-pro".into()])
+            .update_channel(2, "gemini-primary-v2".into(), "ops".into(), vec!["gemini-2.5-pro".into()], 3, 25, Some("https://channel-2b.invalid".into()), Some("gemini-key-v2".into()))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(updated.group, "ops");
+        assert_eq!(updated.weight, 25);
+        assert_eq!(updated.credentials.first().map(String::as_str), Some("gemini-key-v2"));
         assert_eq!(repo.list_channels().await.unwrap()[1].name, "gemini-primary-v2");
     }
 }

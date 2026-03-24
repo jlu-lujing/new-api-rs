@@ -36,6 +36,11 @@ pub struct AdminChannelView {
     pub group: String,
     pub status: String,
     pub models: Vec<String>,
+    pub priority: i64,
+    pub weight: u32,
+    pub base_url: Option<String>,
+    pub credential: Option<String>,
+    pub credentials: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,13 +139,17 @@ impl AdminWriteService {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<AdminChannelRecord, String> {
         if state.db_pools.is_some() {
             state
-                .create_channel_with_audit(actor_name, name, group, models)
+                .create_channel_with_audit(actor_name, name, group, models, priority, weight, base_url, credential)
                 .await
         } else {
-            state.channel_repo.create_channel(name, group, models).await
+            state.channel_repo.create_channel(name, group, models, priority, weight, base_url, credential).await
         }
     }
 
@@ -152,13 +161,17 @@ impl AdminWriteService {
         name: String,
         group: String,
         models: Vec<String>,
+        priority: i64,
+        weight: u32,
+        base_url: Option<String>,
+        credential: Option<String>,
     ) -> Result<Option<AdminChannelRecord>, String> {
         if state.db_pools.is_some() {
             state
-                .update_channel_with_audit(actor_name, id, name, group, models)
+                .update_channel_with_audit(actor_name, id, name, group, models, priority, weight, base_url, credential)
                 .await
         } else {
-            state.channel_repo.update_channel(id, name, group, models).await
+            state.channel_repo.update_channel(id, name, group, models, priority, weight, base_url, credential).await
         }
     }
 
@@ -618,6 +631,11 @@ impl AdminReadService {
             group: record.group,
             status: record.status,
             models: record.models,
+            priority: record.priority,
+            weight: record.weight,
+            base_url: record.base_url,
+            credential: record.credentials.first().cloned().or(record.credential),
+            credentials: record.credentials,
         }
     }
 

@@ -27,8 +27,8 @@ pub fn default_admin_seed_rows() -> HashMap<String, Vec<Value>> {
         (
             ADMIN_CHANNELS_LIST_QUERY.as_str().to_string(),
             vec![
-                json!({"id": 1, "name": "openai-primary", "group": "default", "status": "enabled", "models": ["gpt-4.1", "gpt-4o"]}),
-                json!({"id": 2, "name": "anthropic-fallback", "group": "fallback", "status": "enabled", "models": ["claude-3-7-sonnet"]}),
+                json!({"id": 1, "name": "openai-primary", "group": "default", "status": "enabled", "models": ["gpt-4.1", "gpt-4o"], "priority": 10, "weight": 100, "base_url": "https://channel-1.invalid", "credentials": ["openai-primary-key"]}),
+                json!({"id": 2, "name": "anthropic-fallback", "group": "fallback", "status": "enabled", "models": ["claude-3-7-sonnet"], "priority": 5, "weight": 50, "base_url": "https://channel-2.invalid", "credentials": ["anthropic-fallback-key"]}),
             ],
         ),
         (
@@ -95,20 +95,41 @@ pub fn default_admin_query_store() -> InMemoryQueryStore {
 #[cfg(test)]
 mod tests {
     use super::{
-        ADMIN_CHANNELS_LIST_QUERY, ADMIN_MODELS_LIST_QUERY, ADMIN_TOKENS_LIST_QUERY,
-        ADMIN_LOGS_LIST_QUERY, ADMIN_OPTIONS_LIST_QUERY, ADMIN_SUBSCRIPTION_PLANS_LIST_QUERY,
-        ADMIN_USER_SUBSCRIPTIONS_LIST_QUERY, ADMIN_USERS_LIST_QUERY, ADMIN_VENDORS_LIST_QUERY,
-        default_admin_query_store, default_admin_seed_rows,
+        default_admin_query_store, default_admin_seed_rows, ADMIN_CHANNELS_LIST_QUERY,
+        ADMIN_LOGS_LIST_QUERY, ADMIN_MODELS_LIST_QUERY, ADMIN_OPTIONS_LIST_QUERY,
+        ADMIN_SUBSCRIPTION_PLANS_LIST_QUERY, ADMIN_TOKENS_LIST_QUERY, ADMIN_USERS_LIST_QUERY,
+        ADMIN_USER_SUBSCRIPTIONS_LIST_QUERY, ADMIN_VENDORS_LIST_QUERY,
     };
 
     #[test]
     fn default_admin_query_store_seeds_admin_queries() {
         let store = default_admin_query_store();
-        assert_eq!(store.query_rows_for(ADMIN_TOKENS_LIST_QUERY).unwrap().len(), 2);
-        assert_eq!(store.query_rows_for(ADMIN_CHANNELS_LIST_QUERY).unwrap().len(), 2);
-        assert_eq!(store.query_rows_for(ADMIN_MODELS_LIST_QUERY).unwrap().len(), 3);
-        assert_eq!(store.query_rows_for(ADMIN_VENDORS_LIST_QUERY).unwrap().len(), 3);
-        assert_eq!(store.query_rows_for(ADMIN_USERS_LIST_QUERY).unwrap().len(), 2);
+        assert_eq!(
+            store.query_rows_for(ADMIN_TOKENS_LIST_QUERY).unwrap().len(),
+            2
+        );
+        assert_eq!(
+            store
+                .query_rows_for(ADMIN_CHANNELS_LIST_QUERY)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            store.query_rows_for(ADMIN_MODELS_LIST_QUERY).unwrap().len(),
+            3
+        );
+        assert_eq!(
+            store
+                .query_rows_for(ADMIN_VENDORS_LIST_QUERY)
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            store.query_rows_for(ADMIN_USERS_LIST_QUERY).unwrap().len(),
+            2
+        );
         assert_eq!(
             store
                 .query_rows_for(ADMIN_SUBSCRIPTION_PLANS_LIST_QUERY)
@@ -123,8 +144,17 @@ mod tests {
                 .len(),
             2
         );
-        assert_eq!(store.query_rows_for(ADMIN_OPTIONS_LIST_QUERY).unwrap().len(), 5);
-        assert_eq!(store.query_rows_for(ADMIN_LOGS_LIST_QUERY).unwrap().len(), 2);
+        assert_eq!(
+            store
+                .query_rows_for(ADMIN_OPTIONS_LIST_QUERY)
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(
+            store.query_rows_for(ADMIN_LOGS_LIST_QUERY).unwrap().len(),
+            2
+        );
         assert_eq!(default_admin_seed_rows().len(), 9);
     }
 }
