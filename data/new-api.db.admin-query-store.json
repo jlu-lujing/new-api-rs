@@ -1,4 +1,135 @@
 {
+  "admin.deployments.list": [],
+  "admin.custom_oauth_providers.list": [],
+  "admin.user_subscriptions.list": [
+    {
+      "amount_total": 100,
+      "amount_used": 0,
+      "cycle": "Monthly",
+      "end_time": null,
+      "id": 1,
+      "last_reset_time": 0,
+      "next_reset_time": null,
+      "plan_id": 1,
+      "source": "purchase",
+      "start_time": 0,
+      "state": "Active",
+      "user_id": 1000
+    },
+    {
+      "amount_total": 100,
+      "amount_used": 0,
+      "cycle": "Monthly",
+      "end_time": null,
+      "id": 2,
+      "last_reset_time": 0,
+      "next_reset_time": null,
+      "plan_id": 1,
+      "source": "admin_bind",
+      "start_time": 0,
+      "state": "Active",
+      "user_id": 1
+    }
+  ],
+  "admin.codex_oauth_flows.list": [],
+  "admin.logs.list": [
+    {
+      "channel_id": 1,
+      "channel_name": "OpenAI Primary",
+      "completion_tokens": 21,
+      "content": "chat completion success",
+      "created_at": 1710000000,
+      "group": "default",
+      "id": 1,
+      "ip": "127.0.0.1",
+      "is_stream": false,
+      "model": "gpt-4.1",
+      "model_name": "gpt-4.1",
+      "other": "{\"source\":\"seed\"}",
+      "prompt_tokens": 21,
+      "quota": 42,
+      "request_id": "req-log-1",
+      "status": "success",
+      "token_id": 1,
+      "token_name": "default-token",
+      "type": 2,
+      "use_time": 3,
+      "user": "root",
+      "user_id": 1000
+    },
+    {
+      "channel_id": 2,
+      "channel_name": "Claude Fallback",
+      "completion_tokens": 8,
+      "content": "fallback consume",
+      "created_at": 1710000100,
+      "group": "fallback",
+      "id": 2,
+      "ip": "10.0.0.2",
+      "is_stream": true,
+      "model": "claude-3-7-sonnet",
+      "model_name": "claude-3-7-sonnet",
+      "other": "{\"source\":\"seed-fallback\"}",
+      "prompt_tokens": 10,
+      "quota": 18,
+      "request_id": "req-log-2",
+      "status": "success",
+      "token_id": 2,
+      "token_name": "fallback-token",
+      "type": 2,
+      "use_time": 2,
+      "user": "root",
+      "user_id": 1000
+    },
+    {
+      "channel_id": 0,
+      "channel_name": "",
+      "completion_tokens": 0,
+      "content": "",
+      "created_at": 1774314530,
+      "group": "",
+      "id": 3,
+      "ip": "",
+      "is_stream": false,
+      "model": "channel:update:openai-primary",
+      "model_name": "",
+      "other": "",
+      "prompt_tokens": 0,
+      "quota": 0,
+      "request_id": "",
+      "status": "success",
+      "token_id": 0,
+      "token_name": "",
+      "type": 3,
+      "use_time": 0,
+      "user": "root",
+      "user_id": 0
+    },
+    {
+      "channel_id": 0,
+      "channel_name": "",
+      "completion_tokens": 0,
+      "content": "",
+      "created_at": 1774314611,
+      "group": "",
+      "id": 4,
+      "ip": "",
+      "is_stream": false,
+      "model": "channel:update:openai-primary",
+      "model_name": "",
+      "other": "",
+      "prompt_tokens": 0,
+      "quota": 0,
+      "request_id": "",
+      "status": "success",
+      "token_id": 0,
+      "token_name": "",
+      "type": 3,
+      "use_time": 0,
+      "user": "root",
+      "user_id": 0
+    }
+  ],
   "admin.subscription_reservations.list": [
     {
       "amount": 39,
@@ -51,23 +182,8 @@
       "user_subscription_id": 2
     }
   ],
-  "admin.vendors.list": [
-    {
-      "description": "OpenAI",
-      "id": 1,
-      "name": "openai"
-    },
-    {
-      "description": "Anthropic",
-      "id": 2,
-      "name": "anthropic"
-    },
-    {
-      "description": "Google",
-      "id": 3,
-      "name": "google"
-    }
-  ],
+  "admin.verifications.list": [],
+  "admin.checkins.list": [],
   "admin.models.list": [
     {
       "id": 1,
@@ -88,18 +204,16 @@
       "vendor_id": 3
     }
   ],
-  "admin.pending_two_fa_logins.list": [],
-  "admin.tasks.list": [
+  "admin.mj.list": [
     {
-      "action": "generate",
       "channel_id": "1",
       "created_at": 1710000000,
       "id": 1,
-      "platform": "suno",
-      "status": "success",
-      "task_id": "task-1",
-      "user_id": 1000,
-      "username": "root"
+      "image_url": "https://example.com/mj-1.png",
+      "mj_id": "mj-1",
+      "progress": "100%",
+      "status": "SUCCESS",
+      "user_id": 1000
     }
   ],
   "admin.options.list": [
@@ -204,61 +318,48 @@
       "value": "true"
     }
   ],
-  "admin.oauth_states.list": [],
-  "admin.redemptions.list": [
+  "admin.subscription_orders.list": [
     {
-      "created_time": 1710000000,
-      "expired_time": 0,
+      "complete_time": 1710000060,
+      "create_time": 1710000000,
       "id": 1,
-      "key": "redeem-seed-1",
-      "name": "starter-pack",
-      "quota": 100,
-      "redeemed_time": 0,
-      "status": 1,
-      "used_user_id": 0,
-      "user_id": 1000
+      "money": 9.99,
+      "payment_method": "stripe",
+      "plan_id": 1,
+      "plan_name": "basic",
+      "provider_payload": "{\"provider\":\"seed\"}",
+      "status": "success",
+      "trade_no": "sub-1",
+      "user_id": 1000,
+      "username": "root"
     }
   ],
-  "admin.mj.list": [
+  "admin.oauth_states.list": [],
+  "admin.prefill_groups.list": [
     {
+      "created_time": 1710000000,
+      "description": "Seed prefill model group",
+      "id": 1,
+      "items": [
+        "gpt-4.1",
+        "claude-3-7-sonnet"
+      ],
+      "name": "starter-models",
+      "type": "models",
+      "updated_time": 1710000000
+    }
+  ],
+  "admin.tasks.list": [
+    {
+      "action": "generate",
       "channel_id": "1",
       "created_at": 1710000000,
       "id": 1,
-      "image_url": "https://example.com/mj-1.png",
-      "mj_id": "mj-1",
-      "progress": "100%",
-      "status": "SUCCESS",
-      "user_id": 1000
-    }
-  ],
-  "admin.user_subscriptions.list": [
-    {
-      "amount_total": 100,
-      "amount_used": 0,
-      "cycle": "Monthly",
-      "end_time": null,
-      "id": 1,
-      "last_reset_time": 0,
-      "next_reset_time": null,
-      "plan_id": 1,
-      "source": "purchase",
-      "start_time": 0,
-      "state": "Active",
-      "user_id": 1000
-    },
-    {
-      "amount_total": 100,
-      "amount_used": 82,
-      "cycle": "Monthly",
-      "end_time": null,
-      "id": 2,
-      "last_reset_time": 0,
-      "next_reset_time": null,
-      "plan_id": 1,
-      "source": "admin_bind",
-      "start_time": 0,
-      "state": "Active",
-      "user_id": 1
+      "platform": "suno",
+      "status": "success",
+      "task_id": "task-1",
+      "user_id": 1000,
+      "username": "root"
     }
   ],
   "admin.channels.list": [
@@ -333,251 +434,6 @@
       "weight": 80
     }
   ],
-  "admin.topups.list": [
-    {
-      "amount": 100,
-      "complete_time": 1710000060,
-      "create_time": 1710000000,
-      "id": 1,
-      "money": 9.99,
-      "payment_method": "stripe",
-      "status": "success",
-      "trade_no": "topup-1",
-      "user_id": 1000,
-      "username": "root"
-    },
-    {
-      "amount": 200,
-      "complete_time": null,
-      "create_time": 1710000100,
-      "id": 2,
-      "money": 19.99,
-      "payment_method": "epay",
-      "status": "pending",
-      "trade_no": "topup-2",
-      "user_id": 1,
-      "username": "admin"
-    }
-  ],
-  "admin.tokens.list": [
-    {
-      "accessed_time": 1710000100,
-      "allowed_ips": [
-        "127.0.0.1"
-      ],
-      "created_time": 1710000000,
-      "cross_group_retry": false,
-      "expired_time": -1,
-      "group": "default",
-      "id": 1,
-      "key": "sk-default",
-      "model_limits": [
-        "gpt-4.1",
-        "gpt-4o"
-      ],
-      "model_limits_enabled": true,
-      "name": "default-token",
-      "remain_quota": 5000,
-      "status": "enabled",
-      "unlimited_quota": false,
-      "used_quota": 42,
-      "user_id": 1000
-    },
-    {
-      "accessed_time": 1710000300,
-      "allowed_ips": [],
-      "created_time": 1710000200,
-      "cross_group_retry": true,
-      "expired_time": -1,
-      "group": "fallback",
-      "id": 2,
-      "key": "sk-fallback",
-      "model_limits": [],
-      "model_limits_enabled": false,
-      "name": "fallback-token",
-      "remain_quota": 1000,
-      "status": "enabled",
-      "unlimited_quota": false,
-      "used_quota": 18,
-      "user_id": 1
-    }
-  ],
-  "admin.logs.list": [
-    {
-      "channel_id": 1,
-      "channel_name": "OpenAI Primary",
-      "completion_tokens": 21,
-      "content": "chat completion success",
-      "created_at": 1710000000,
-      "group": "default",
-      "id": 1,
-      "ip": "127.0.0.1",
-      "is_stream": false,
-      "model": "gpt-4.1",
-      "model_name": "gpt-4.1",
-      "other": "{\"source\":\"seed\"}",
-      "prompt_tokens": 21,
-      "quota": 42,
-      "request_id": "req-log-1",
-      "status": "success",
-      "token_id": 1,
-      "token_name": "default-token",
-      "type": 2,
-      "use_time": 3,
-      "user": "root",
-      "user_id": 1000
-    },
-    {
-      "channel_id": 2,
-      "channel_name": "Claude Fallback",
-      "completion_tokens": 8,
-      "content": "fallback consume",
-      "created_at": 1710000100,
-      "group": "fallback",
-      "id": 2,
-      "ip": "10.0.0.2",
-      "is_stream": true,
-      "model": "claude-3-7-sonnet",
-      "model_name": "claude-3-7-sonnet",
-      "other": "{\"source\":\"seed-fallback\"}",
-      "prompt_tokens": 10,
-      "quota": 18,
-      "request_id": "req-log-2",
-      "status": "success",
-      "token_id": 2,
-      "token_name": "fallback-token",
-      "type": 2,
-      "use_time": 2,
-      "user": "root",
-      "user_id": 1000
-    },
-    {
-      "channel_id": 0,
-      "channel_name": "",
-      "completion_tokens": 0,
-      "content": "",
-      "created_at": 1774314530,
-      "group": "",
-      "id": 3,
-      "ip": "",
-      "is_stream": false,
-      "model": "channel:update:openai-primary",
-      "model_name": "",
-      "other": "",
-      "prompt_tokens": 0,
-      "quota": 0,
-      "request_id": "",
-      "status": "success",
-      "token_id": 0,
-      "token_name": "",
-      "type": 3,
-      "use_time": 0,
-      "user": "root",
-      "user_id": 0
-    },
-    {
-      "channel_id": 0,
-      "channel_name": "",
-      "completion_tokens": 0,
-      "content": "",
-      "created_at": 1774314611,
-      "group": "",
-      "id": 4,
-      "ip": "",
-      "is_stream": false,
-      "model": "channel:update:openai-primary",
-      "model_name": "",
-      "other": "",
-      "prompt_tokens": 0,
-      "quota": 0,
-      "request_id": "",
-      "status": "success",
-      "token_id": 0,
-      "token_name": "",
-      "type": 3,
-      "use_time": 0,
-      "user": "root",
-      "user_id": 0
-    }
-  ],
-  "admin.deployments.list": [],
-  "admin.codex_oauth_flows.list": [],
-  "admin.custom_oauth_providers.list": [],
-  "admin.subscription_orders.list": [
-    {
-      "complete_time": 1710000060,
-      "create_time": 1710000000,
-      "id": 1,
-      "money": 9.99,
-      "payment_method": "stripe",
-      "plan_id": 1,
-      "plan_name": "basic",
-      "provider_payload": "{\"provider\":\"seed\"}",
-      "status": "success",
-      "trade_no": "sub-1",
-      "user_id": 1000,
-      "username": "root"
-    }
-  ],
-  "admin.prefill_groups.list": [
-    {
-      "created_time": 1710000000,
-      "description": "Seed prefill model group",
-      "id": 1,
-      "items": [
-        "gpt-4.1",
-        "claude-3-7-sonnet"
-      ],
-      "name": "starter-models",
-      "type": "models",
-      "updated_time": 1710000000
-    }
-  ],
-  "admin.subscription_plans.list": [
-    {
-      "created_at": 1710000000,
-      "creem_product_id": "creem_basic",
-      "currency": "USD",
-      "custom_seconds": 0,
-      "duration_unit": "month",
-      "duration_value": 1,
-      "id": 1,
-      "max_purchase_per_user": 1,
-      "name": "basic",
-      "price_amount": 9.99,
-      "quota_amount": 100,
-      "quota_reset_custom_seconds": 0,
-      "quota_reset_period": "monthly",
-      "sort_order": 100,
-      "status": "Active",
-      "stripe_price_id": "price_basic",
-      "subtitle": "Starter plan",
-      "updated_at": 1710000300,
-      "upgrade_group": "default"
-    },
-    {
-      "created_at": 1710000400,
-      "creem_product_id": "",
-      "currency": "USD",
-      "custom_seconds": 3600,
-      "duration_unit": "custom",
-      "duration_value": 3600,
-      "id": 2,
-      "max_purchase_per_user": 0,
-      "name": "pro",
-      "price_amount": 29.99,
-      "quota_amount": 1000,
-      "quota_reset_custom_seconds": 0,
-      "quota_reset_period": "never",
-      "sort_order": 90,
-      "status": "Draft",
-      "stripe_price_id": "",
-      "subtitle": "Professional plan",
-      "updated_at": 1710000500,
-      "upgrade_group": "fallback"
-    }
-  ],
-  "admin.checkins.list": [],
   "admin.users.list": [
     {
       "access_token": "",
@@ -654,5 +510,149 @@
       "wechat_id": "wechat_root_1"
     }
   ],
-  "admin.verifications.list": []
+  "admin.subscription_plans.list": [
+    {
+      "created_at": 1710000000,
+      "creem_product_id": "creem_basic",
+      "currency": "USD",
+      "custom_seconds": 0,
+      "duration_unit": "month",
+      "duration_value": 1,
+      "id": 1,
+      "max_purchase_per_user": 1,
+      "name": "basic",
+      "price_amount": 9.99,
+      "quota_amount": 100,
+      "quota_reset_custom_seconds": 0,
+      "quota_reset_period": "monthly",
+      "sort_order": 100,
+      "status": "Active",
+      "stripe_price_id": "price_basic",
+      "subtitle": "Starter plan",
+      "updated_at": 1710000300,
+      "upgrade_group": "default"
+    },
+    {
+      "created_at": 1710000400,
+      "creem_product_id": "",
+      "currency": "USD",
+      "custom_seconds": 3600,
+      "duration_unit": "custom",
+      "duration_value": 3600,
+      "id": 2,
+      "max_purchase_per_user": 0,
+      "name": "pro",
+      "price_amount": 29.99,
+      "quota_amount": 1000,
+      "quota_reset_custom_seconds": 0,
+      "quota_reset_period": "never",
+      "sort_order": 90,
+      "status": "Draft",
+      "stripe_price_id": "",
+      "subtitle": "Professional plan",
+      "updated_at": 1710000500,
+      "upgrade_group": "fallback"
+    }
+  ],
+  "admin.tokens.list": [
+    {
+      "accessed_time": 1710000100,
+      "allowed_ips": [
+        "127.0.0.1"
+      ],
+      "created_time": 1710000000,
+      "cross_group_retry": false,
+      "expired_time": -1,
+      "group": "default",
+      "id": 1,
+      "key": "sk-default",
+      "model_limits": [
+        "gpt-4.1",
+        "gpt-4o"
+      ],
+      "model_limits_enabled": true,
+      "name": "default-token",
+      "remain_quota": 5000,
+      "status": "enabled",
+      "unlimited_quota": false,
+      "used_quota": 42,
+      "user_id": 1000
+    },
+    {
+      "accessed_time": 1710000300,
+      "allowed_ips": [],
+      "created_time": 1710000200,
+      "cross_group_retry": true,
+      "expired_time": -1,
+      "group": "fallback",
+      "id": 2,
+      "key": "sk-fallback",
+      "model_limits": [],
+      "model_limits_enabled": false,
+      "name": "fallback-token",
+      "remain_quota": 1000,
+      "status": "enabled",
+      "unlimited_quota": false,
+      "used_quota": 18,
+      "user_id": 1
+    }
+  ],
+  "admin.topups.list": [
+    {
+      "amount": 100,
+      "complete_time": 1710000060,
+      "create_time": 1710000000,
+      "id": 1,
+      "money": 9.99,
+      "payment_method": "stripe",
+      "status": "success",
+      "trade_no": "topup-1",
+      "user_id": 1000,
+      "username": "root"
+    },
+    {
+      "amount": 200,
+      "complete_time": null,
+      "create_time": 1710000100,
+      "id": 2,
+      "money": 19.99,
+      "payment_method": "epay",
+      "status": "pending",
+      "trade_no": "topup-2",
+      "user_id": 1,
+      "username": "admin"
+    }
+  ],
+  "admin.vendors.list": [
+    {
+      "description": "OpenAI",
+      "id": 1,
+      "name": "openai"
+    },
+    {
+      "description": "Anthropic",
+      "id": 2,
+      "name": "anthropic"
+    },
+    {
+      "description": "Google",
+      "id": 3,
+      "name": "google"
+    }
+  ],
+  "admin.pending_two_fa_logins.list": [],
+  "admin.redemptions.list": [
+    {
+      "created_time": 1710000000,
+      "expired_time": 0,
+      "id": 1,
+      "key": "redeem-seed-1",
+      "name": "starter-pack",
+      "quota": 100,
+      "redeemed_time": 0,
+      "status": 1,
+      "used_user_id": 0,
+      "user_id": 1000
+    }
+  ]
 }
